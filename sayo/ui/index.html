@@ -53,6 +53,9 @@ nav a.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow)
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
 .dot.ok { background: var(--ok); } .dot.busy { background: #d99a1e; } .dot.err { background: var(--danger); }
 .side-foot .hint { margin-top: 6px; color: var(--ink-3); }
+.side-foot.fixable { cursor: pointer; box-shadow: 0 0 0 1px var(--danger) inset; }
+.side-foot.fixable:hover { background: var(--hover, var(--line)); }
+.side-foot .fix-link { color: var(--ink); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- main ---------- */
 main { flex: 1; overflow-y: auto; padding: 40px 44px 60px; }
@@ -368,15 +371,18 @@ document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => go(b.dat
 
 // ------------------------------------------------------------------ status
 function setStatus(s) {
+  state.fix = s.fix || null;
+  $('.side-foot').classList.toggle('fixable', !!state.fix);
   $('#statusText').textContent = s.text;
   $('#statusDot').className = 'dot ' + (s.level || '');
   state.shortcuts = s.shortcuts || state.shortcuts;
   const d = state.shortcuts.dictate;
-  $('#sideHint').innerHTML = d ? `Hold <kbd>${esc(d.label)}</kbd> to dictate` : '';
+  $('#sideHint').innerHTML = state.fix ? '<span class="fix-link">Click to fix</span>' : d ? `Hold <kbd>${esc(d.label)}</kbd> to dictate` : '';
   $('#homeHint').innerHTML = d ? `Hold <kbd>${esc(d.label)}</kbd> anywhere and start talking.` +
     (state.shortcuts.command ? ` Add <kbd>${esc(state.shortcuts.command.label)}</kbd> for Command Mode.` : '') : '';
 }
 on('status', setStatus);
+$('.side-foot').onclick = () => { if (state.fix) api('fix', { fix: state.fix }); };
 
 // ------------------------------------------------------------------ home
 function greet() {

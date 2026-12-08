@@ -115,7 +115,7 @@ class Sayo(rumps.App):
 
     def _install_hotkey(self, timer=None):
         if not system.accessibility_trusted(prompt=timer is None):
-            self._set_status("Needs Accessibility permission", "err")
+            self._set_status("Needs Accessibility permission", "err", fix="accessibility")
             if timer is None:
                 self._perm_timer = rumps.Timer(self._install_hotkey, 2.0)
                 self._perm_timer.start()
@@ -126,7 +126,7 @@ class Sayo(rumps.App):
             self.cfg["shortcuts"], self.on_start, self.on_stop, self.on_cancel, self.on_lock,
             self.on_command, self.cfg["min_hold_seconds"], self.cfg["double_tap_seconds"])
         if not self.hotkey.install():
-            self._set_status("Can't read the keyboard — check Input Monitoring", "err")
+            self._set_status("Can't read the keyboard — check Input Monitoring", "err", fix="input_monitoring")
             return
         if self.engine.ready:
             self._set_ready()
@@ -134,10 +134,14 @@ class Sayo(rumps.App):
     def _shortcut_labels(self):
         return {k: {"label": label(v)} for k, v in self.cfg["shortcuts"].items() if v}
 
-    def _set_status(self, text, level="busy"):
-        self.status = {"text": text, "level": level}
-        self.status_item.title = text
-        print(f"[sayo] {text}")
+    def _set_status(self, text, level="busy", fix=None):
+        """fix names the permission to repair ("accessibility" or "input_monitoring"); the
+        dashboard status and the menu item become clickable and open it."""
+        if self.status.get("text") != text:
+            print(f"[sayo] {text}")
+        self.status = {"text": text, "level": level, "fix": fix}
+        self.status_item.title = f"{text} — Click to Fix" if fix else text
+        self.status_item.set_callback((lambda _: self.api_fix(fix)) if fix else None)
         self.dashboard.emit("status", {**self.status, "shortcuts": self._shortcut_labels()})
 
     def _set_ready(self):
@@ -471,7 +475,18 @@ class Sayo(rumps.App):
         self.refresh_cfg()
 
     def api_open_accessibility(self):
-        subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
+        self.api_fix("accessibility")
+
+    def api_fix(self, fix=None):
+        """Ask macOS for the missing permission (its own prompt adds Sayo to the list) and
+        open the matching System Settings page, with Sayo in front so it is easy to find."""
+        fix = fix or self.status.get("fix") or "accessibility"
+        if fix == "accessibility":
+            system.accessibility_trusted(prompt=True)
+            pane = "Privacy_Accessibility"
+        else:
+            pane = "Privacy_ListenEvent"
+        subprocess.Popen(["open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"])
 
     def api_reveal_data(self):
         subprocess.Popen(["open", "-R", str(config.DB_PATH)])
