@@ -358,3 +358,18 @@ for the App Store edition:
   absolute paths, and that downloads fetch weights only.
 - **Parakeet.** Check its runtime: no torch (the bundle drops it), and no JIT or
   multiprocessing semaphores (§8).
+
+## 11. First upload (2026-12-08)
+
+- Name: **Phono Type** (App Store Connect app 6844702398, bundle id com.vanderlin.sayo, SKU phonotype).
+  The bundle is `Phono Type.app` (executable `PhonoType`); menus, windows, notifications and the
+  dashboard say Phono Type through `SAYO_DISPLAY_NAME`. The Python package, folders inside the
+  container and the Keychain service keep the name Sayo.
+- main merged (Parakeet, Apple engines, Claude/OpenAI, model manager). Checked in the sandbox:
+  the Apple helper (speech and Apple Intelligence), Keychain read/write/delete through keyring,
+  network to api.anthropic.com, parakeet/anthropic/openai imports, model downloads into the container.
+- The Swift helper is compiled at build time into `Contents/Helpers/sayo-apple` (target macOS 26,
+  signed sandbox + inherit); `sayo/apple.py` uses it when `SAYO_APPLE_HELPER` is set.
+- Uploaded: version 1.0, build 202612081419, with
+  `UPLOAD=1 BUNDLE_ID=com.vanderlin.sayo TEAM_ID=54HZN6M8HM PROFILE_NAME="Sayo macOS App Store" ... packaging/build_mas.sh`.
+- Store text, privacy answers, review notes and screenshots: [app-store-listing.md](app-store-listing.md).
