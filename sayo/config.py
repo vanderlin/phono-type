@@ -32,6 +32,8 @@ DEFAULTS = {
     "min_hold_seconds": 0.25,
     "double_tap_seconds": 0.35,
     "input_device": None,
+    "unload_after_minutes": 15,   # free model memory after this long unused; 0 = never
+    "auto_delete_models": True,   # delete the previous model when switching
     "typing_wpm": 40,  # baseline for "time saved"
     "styles": {
         "casual": [

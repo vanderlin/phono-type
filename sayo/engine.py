@@ -50,30 +50,58 @@ WHISPER_JUNK = {
 }
 
 
+class MissingModel(Exception):
+    def __init__(self, repos):
+        super().__init__("Model not downloaded: " + ", ".join(repos))
+        self.repos = repos
+
+
 class Engine:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.llm = None
         self.tok = None
         self.ready = False
+        self.whisper_path = None
+        self.last_used = time.monotonic()
 
     # ---------- loading ----------
     def load(self, status=print):
+        """Load both models from Sayo's models folder (no network). Raises
+        MissingModel if one hasn't been downloaded yet."""
         import mlx_whisper
 
-        status("Loading speech model…")
-        mlx_whisper.transcribe(
-            np.zeros(16000, dtype=np.float32), path_or_hf_repo=self.cfg["whisper_model"]
-        )
-        status("Loading cleanup model…")
-        self._load_llm()
-        self.ready = True
+        from . import models
 
-    def _load_llm(self):
+        wp, lp = models.local_path(self.cfg["whisper_model"]), models.local_path(self.cfg["llm_model"])
+        missing = [m for m, p in ((self.cfg["whisper_model"], wp), (self.cfg["llm_model"], lp)) if not p]
+        if missing:
+            raise MissingModel(missing)
+        status("Loading speech model…")
+        self.whisper_path = wp
+        mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=wp)
+        status("Loading cleanup model…")
         from mlx_lm import load
 
-        self.llm, self.tok = load(self.cfg["llm_model"])
+        self.llm, self.tok = load(lp)
         self._chat("Say OK.", "OK?", max_tokens=2)  # compile kernels
+        self.ready = True
+        self.last_used = time.monotonic()
+
+    def unload(self):
+        """Give the models' memory back to the system. The next load reads them from
+        disk again (a few seconds, faster while macOS still has them cached)."""
+        import gc
+
+        import mlx.core as mx
+        from mlx_whisper.transcribe import ModelHolder
+
+        self.ready = False
+        self.llm = self.tok = None
+        ModelHolder.model = None
+        ModelHolder.model_path = None
+        gc.collect()
+        mx.clear_cache()
 
     # ---------- speech ----------
     def transcribe(self, audio: np.ndarray) -> str:
@@ -83,7 +111,7 @@ class Engine:
         prompt = ("Vocabulary: " + ", ".join(words) + ".") if words else None
         res = mlx_whisper.transcribe(
             audio,
-            path_or_hf_repo=self.cfg["whisper_model"],
+            path_or_hf_repo=self.whisper_path,
             language=self.cfg.get("language"),
             initial_prompt=prompt,
             condition_on_previous_text=False,
@@ -110,7 +138,10 @@ class Engine:
         for q, a in shots:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
         messages.append({"role": "user", "content": user})
-        prompt = self.tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+        # enable_thinking=False stops Qwen3/3.5 reasoning before they answer; other
+        # chat templates ignore it.
+        prompt = self.tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False,
+                                              enable_thinking=False)
         out = generate(self.llm, self.tok, prompt=prompt, max_tokens=max_tokens, verbose=False)
         out = re.sub(r"<think>.*?</think>", "", out, flags=re.DOTALL)
         return out.strip()

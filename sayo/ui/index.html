@@ -69,6 +69,11 @@ h2 { font-size: 14px; margin: 0 0 12px; letter-spacing: -.005em; }
 .g4 { grid-template-columns: repeat(4, 1fr); } .g2 { grid-template-columns: 1.4fr 1fr; }
 .section { margin-top: 22px; }
 .muted { color: var(--ink-3); }
+.mgroup { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 18px 0 2px; font-weight: 600; }
+.mtag { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--ink); }
+.mprog { width: 120px; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.mprog div { height: 100%; background: var(--ink); transition: width .4s; }
+.mprog + .muted { font-size: 12px; white-space: nowrap; }
 kbd {
   display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 6px; background: var(--key);
   box-shadow: 0 0 0 1px var(--line-2), 0 1px 0 1px var(--line-2); font: 600 12px -apple-system;
@@ -302,11 +307,22 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
     </div>
     <div class="card section">
       <h2>Models</h2>
-      <div class="setting"><div class="what"><b>Speech recognition</b><span>Whisper, running locally with MLX.</span></div>
-        <div class="ctl"><select id="whisperModel"></select></div></div>
-      <div class="setting"><div class="what"><b>Cleanup &amp; Command Mode</b><span>Local language model that polishes text.</span></div>
-        <div class="ctl"><select id="llmModel"></select></div></div>
-      <p class="note">Changing a model downloads it on first use, then reloads in the background.</p>
+      <p class="note" style="margin-top:0">Everything runs on this Mac. Pick a model to download it; it switches over when it's ready.</p>
+      <h3 class="mgroup">Speech recognition</h3>
+      <div id="speechModels"></div>
+      <h3 class="mgroup">Cleanup &amp; Command Mode</h3>
+      <div id="cleanupModels"></div>
+      <div class="setting"><div class="what"><b>Delete old models</b><span>When you switch, remove the one you stopped using.</span></div>
+        <label class="switch"><input type="checkbox" id="autoDelete"><span></span></label></div>
+      <div class="setting"><div class="what"><b>On disk</b><span id="modelsDisk"></span></div>
+        <div class="ctl"><button id="openModels">Show in Finder</button></div></div>
+    </div>
+    <div class="card section">
+      <h2>Memory</h2>
+      <div class="setting"><div class="what"><b>Free memory when idle</b><span>Unload the models when you haven't dictated for a while. They reload the moment you start talking, which adds a few seconds to that first dictation.</span></div>
+        <div class="ctl"><select id="unloadAfter"></select></div></div>
+      <div class="setting"><div class="what"><b>Models in memory</b><span id="memState"></span></div>
+        <div class="ctl"><button id="freeNow">Free now</button></div></div>
     </div>
     <div class="card section">
       <h2>Privacy &amp; data</h2>
@@ -598,15 +614,56 @@ async function loadSettings() {
   const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(JSON.stringify(v))}" ${JSON.stringify(v) === JSON.stringify(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
   $('#mic').innerHTML = opt([[null, 'System default'], ...s.mics.map(m => [m, m])], s.values.input_device);
   $('#lang').innerHTML = opt(s.languages, s.values.language);
-  $('#whisperModel').innerHTML = opt(s.whisper_models, s.values.whisper_model);
-  $('#llmModel').innerHTML = opt(s.llm_models, s.values.llm_model);
-  [['#mic', 'input_device'], ['#lang', 'language'], ['#whisperModel', 'whisper_model'], ['#llmModel', 'llm_model']]
+  $('#unloadAfter').innerHTML = opt(s.unload_choices, s.values.unload_after_minutes);
+  $('#autoDelete').checked = s.values.auto_delete_models !== false;
+  $('#autoDelete').onchange = () => api('set_setting', { key: 'auto_delete_models', value: $('#autoDelete').checked });
+  [['#mic', 'input_device'], ['#lang', 'language'], ['#unloadAfter', 'unload_after_minutes']]
     .forEach(([sel, key]) => $(sel).onchange = () => api('set_setting', { key, value: JSON.parse($(sel).value) }));
 
   $('#axStatus').textContent = s.accessibility ? 'Granted ✓' : 'Not granted';
   $('#axStatus').style.color = s.accessibility ? 'var(--ok)' : 'var(--danger)';
   $('#dbPath').textContent = s.db_path;
+  await loadModels();
 }
+
+// ------------------------------------------------------------------ models
+const gb = b => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + ' GB';
+async function loadModels() {
+  const r = await api('models');
+  const row = m => {
+    let ctl;
+    if (m.downloading) {
+      const pct = m.downloading.total ? Math.min(100, Math.round(100 * m.downloading.done / m.downloading.total)) : 0;
+      ctl = `<div class="mprog"><div style="width:${pct}%"></div></div><span class="muted" data-pct="${esc(m.id)}">${pct}%</span>`;
+    } else if (m.in_use) ctl = `<span class="mtag">In use</span>`;
+    else if (m.installed) ctl = `<button data-use="${esc(m.id)}">Use</button><button class="ghost" data-del="${esc(m.id)}">Delete</button>`;
+    else ctl = `<button data-use="${esc(m.id)}">Download &amp; use</button>`;
+    return `<div class="setting" data-model="${esc(m.id)}"><div class="what"><b>${esc(m.name)}</b>
+      <span>${esc(m.note)} ${m.size_gb} GB download · about ${m.ram_gb} GB memory${m.installed && !m.in_use ? ' · downloaded' : ''}</span></div>
+      <div class="ctl">${ctl}</div></div>`;
+  };
+  $('#speechModels').innerHTML = r.models.filter(m => m.kind === 'speech').map(row).join('');
+  $('#cleanupModels').innerHTML = r.models.filter(m => m.kind === 'cleanup').map(row).join('');
+  $('#modelsDisk').textContent = `${gb(r.total_bytes)} in ${r.folder}`;
+  $('#memState').textContent = r.loaded ? 'Loaded and ready.' : 'Not loaded — they load when you start dictating.';
+  $('#freeNow').disabled = !r.loaded;
+  document.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => {
+    b.disabled = true; await api('use_model', { id: b.dataset.use }); loadModels(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (b.dataset.confirm) { try { await api('delete_model', { id: b.dataset.del }); } catch (e) { toast(String(e)); } setTimeout(loadModels, 600); }
+    else { b.dataset.confirm = 1; b.textContent = 'Really delete?'; }
+  });
+}
+on('model_progress', p => {
+  const el = document.querySelector(`[data-model="${CSS.escape(p.id)}"]`);
+  if (!el || !el.querySelector('.mprog')) { if (state.page === 'settings') loadModels(); return; }
+  const pct = p.total ? Math.min(100, Math.round(100 * p.done / p.total)) : 0;
+  el.querySelector('.mprog div').style.width = pct + '%';
+  el.querySelector('[data-pct]').textContent = `${pct}% · ${gb(p.done)} of ${gb(p.total)}`;
+});
+on('models_changed', () => { if (state.page === 'settings') loadModels(); });
+$('#openModels').onclick = () => api('reveal_models');
+$('#freeNow').onclick = async () => { await api('free_memory'); setTimeout(loadModels, 800); };
 on('shortcut_recorded', async p => {
   recording = null;
   if (state.page === 'settings') await loadSettings();

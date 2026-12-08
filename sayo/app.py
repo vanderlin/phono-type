@@ -18,10 +18,10 @@ from AppKit import (
 )
 from PyObjCTools import AppHelper
 
-from . import brand, config, system
+from . import brand, config, models, system
 from .audio import Recorder, is_silent, normalize
 from .dashboard import Dashboard
-from .engine import Engine, apply_snippets
+from .engine import Engine, MissingModel, apply_snippets
 from .hotkey import ALL_MODS, FN, IDLE, Hotkey, label
 from .overlay import Overlay
 from .store import Store
@@ -34,11 +34,8 @@ LANGUAGES = [[None, "Auto-detect"], ["en", "English"], ["es", "Spanish"], ["fr",
              ["sv", "Swedish"], ["pl", "Polish"], ["uk", "Ukrainian"], ["ru", "Russian"],
              ["tr", "Turkish"], ["ar", "Arabic"], ["he", "Hebrew"], ["hi", "Hindi"],
              ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]]
-WHISPER_MODELS = [["mlx-community/whisper-large-v3-turbo", "Whisper large-v3 turbo (recommended)"],
-                  ["mlx-community/whisper-large-v3-mlx", "Whisper large-v3 (slower, slightly more accurate)"],
-                  ["mlx-community/whisper-small.en-mlx", "Whisper small, English only (fastest)"]]
-LLM_MODELS = [["mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "Qwen3 30B (best, ~17 GB memory)"],
-              ["mlx-community/Qwen3-4B-Instruct-2507-4bit", "Qwen3 4B (light, ~2.5 GB memory)"]]
+UNLOAD_CHOICES = [[0, "Never"], [5, "After 5 minutes"], [15, "After 15 minutes"],
+                  [60, "After 1 hour"]]
 # Plain keys that would break normal typing if used as a shortcut on their own.
 UNSAFE_BARE_KEYS = set(range(0, 51)) | {36, 48, 49, 51, 53}
 
@@ -76,6 +73,9 @@ class Sayo(rumps.App):
         self.hotkey: Hotkey | None = None
         self.dashboard = Dashboard(self)
         self.status = {"text": "Starting…", "level": "busy"}
+        self.loading = False
+        self.pending_switch: dict[str, str] = {}   # kind -> model to switch to once downloaded
+        self.downloads = models.Downloads(self._dl_progress, self._dl_finished)
 
         self.status_item = rumps.MenuItem("Starting…")
         self.cleanup_item = rumps.MenuItem("AI Cleanup", callback=self.toggle_cleanup)
@@ -109,6 +109,8 @@ class Sayo(rumps.App):
             traceback.print_exc()
         self.overlay = Overlay(self.recorder.levels, self.cfg.get("show_idle_pill", True))
         self._install_hotkey()
+        self._idle_timer = rumps.Timer(self._check_idle, 30)
+        self._idle_timer.start()
         first_run = self.store.stats()["dictations"] < 3
         if not self.background or first_run:
             self.open_dashboard()
@@ -167,6 +169,9 @@ class Sayo(rumps.App):
         self.session = {"command": command, "locked": locked, "app": name, "bundle": bundle,
                         "selection": None, "t0": time.monotonic()}
         self._sound("Tink")
+        self.engine.last_used = time.monotonic()
+        if not self.engine.ready and not self.loading:
+            self.jobs.put(("load",))   # reload while you talk; the dictation waits for it
         self.overlay.set_state("command" if command else ("locked" if locked else "listening"))
         threading.Thread(target=self._begin_capture, args=(self.session,), daemon=True).start()
 
@@ -219,14 +224,92 @@ class Sayo(rumps.App):
             job = self.jobs.get()
             try:
                 if job[0] == "load":
-                    self.engine.ready = False
-                    self.engine.load(status=lambda s: on_main(self._set_status, s, "busy"))
-                    on_main(self._loaded)
+                    self._load_job()
+                elif job[0] == "delete":
+                    if job[1] not in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
+                        freed = models.delete(job[1])
+                        print(f"[sayo] deleted {job[1]} ({freed / 1e9:.1f} GB)")
+                        on_main(self.dashboard.emit, "models_changed", {})
+                elif job[0] == "unload":
+                    if self.engine.ready and self.session is None:
+                        self.engine.unload()
+                        print("[sayo] models unloaded to free memory")
+                        on_main(self._set_ready)
+                        on_main(self.dashboard.emit, "models_changed", {})
                 elif job[0] == "process":
-                    self._process(job[1], job[2])
+                    if not self.engine.ready:
+                        self._load_job()
+                    if self.engine.ready:
+                        self._process(job[1], job[2])
+                        self.engine.last_used = time.monotonic()
+                    else:
+                        on_main(self._back_to_idle)
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
                 on_main(self._flash_error, f"Error: {e}")
+
+    def _load_job(self):
+        if self.engine.ready:
+            return
+        if not getattr(self, "_adopted", False):
+            models.adopt_shared_cache()
+            self._adopted = True
+        self.loading = True
+        try:
+            self.engine.load(status=lambda s: on_main(self._set_status, s, "busy"))
+            on_main(self._loaded)
+        except MissingModel as e:
+            # First run, or a model was deleted: fetch it, then load.
+            for repo in e.repos:
+                self.downloads.start(repo)
+            on_main(self._set_status, "Downloading models…", "busy")
+        finally:
+            self.loading = False
+
+    def _check_idle(self, _timer):
+        mins = self.cfg.get("unload_after_minutes", 15) or 0
+        if (mins and self.engine.ready and not self.loading and self.session is None
+                and time.monotonic() - self.engine.last_used > mins * 60):
+            self.jobs.put(("unload",))
+
+    # ---------------------------------------------------------- model files
+    def _dl_progress(self, repo, done, total):
+        on_main(self.dashboard.emit, "model_progress", {"id": repo, "done": done, "total": total})
+        name = models.BY_ID.get(repo, {}).get("name", repo)
+        pct = int(100 * done / total) if total else 0
+        if not self.engine.ready:
+            on_main(self._set_status, f"Downloading {name}… {pct}%", "busy")
+
+    def _dl_finished(self, repo, error):
+        on_main(self._after_download, repo, error)
+
+    def _after_download(self, repo, error):
+        if error:
+            self._set_status(f"Download failed: {models.BY_ID.get(repo, {}).get('name', repo)}", "err")
+            print(f"[sayo] download {repo} failed: {error}")
+        else:
+            kind = models.BY_ID.get(repo, {}).get("kind")
+            if kind and self.pending_switch.get(kind) == repo:
+                self.pending_switch.pop(kind)
+                self._switch_model(repo)
+            elif not self.engine.ready and not self.downloads.active:
+                self.jobs.put(("load",))
+        self.dashboard.emit("models_changed", {})
+
+    def _switch_model(self, repo):
+        m = models.BY_ID[repo]
+        key = "whisper_model" if m["kind"] == "speech" else "llm_model"
+        old = self.cfg.get(key)
+        if old == repo:
+            return
+        self.store.set_setting(key, repo)
+        self.refresh_cfg()
+        self.engine.ready = False
+        self.jobs.put(("load",))
+        if self.cfg.get("auto_delete_models", True) and old:
+            # after the reload has let go of the old files
+            self.jobs.put(("delete", old))
+        self.dashboard.emit("models_changed", {})
 
     def _loaded(self):
         if self.hotkey is not None:
@@ -408,7 +491,7 @@ class Sayo(rumps.App):
             mics = []
         values = {k: self.cfg.get(k) for k in (
             "ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard",
-            "input_device", "language", "whisper_model", "llm_model")}
+            "input_device", "language", "unload_after_minutes", "auto_delete_models")}
         values["launch_at_login"] = LOGIN_AGENT.exists()
         add = lambda opts, cur: opts if any(o[0] == cur for o in opts) else opts + [[cur, cur]]  # noqa: E731
         return {
@@ -416,8 +499,7 @@ class Sayo(rumps.App):
             "shortcuts": {k: ({"label": label(v)} if v else None) for k, v in self.cfg["shortcuts"].items()},
             "mics": mics,
             "languages": LANGUAGES,
-            "whisper_models": add(WHISPER_MODELS, self.cfg["whisper_model"]),
-            "llm_models": add(LLM_MODELS, self.cfg["llm_model"]),
+            "unload_choices": UNLOAD_CHOICES,
             "accessibility": system.accessibility_trusted(prompt=False),
             "db_path": str(config.DB_PATH),
         }
@@ -435,7 +517,45 @@ class Sayo(rumps.App):
         elif key == "input_device":
             self.recorder.device = value
         elif key in ("whisper_model", "llm_model") and value != old:
+            self.engine.ready = False
             self.jobs.put(("load",))
+
+    # models
+    def api_models(self):
+        in_use = {self.cfg.get("whisper_model"), self.cfg.get("llm_model")}
+        out = []
+        for m in models.CATALOG:
+            dl = self.downloads.active.get(m["id"])
+            size = models.disk_size(m["id"])
+            out.append({**m, "installed": bool(size) and models.local_path(m["id"]) is not None,
+                        "disk_bytes": size, "in_use": m["id"] in in_use,
+                        "pending": m["id"] in self.pending_switch.values(),
+                        "downloading": {"done": dl["done"], "total": dl["total"]} if dl else None})
+        total = sum(m["disk_bytes"] for m in out)
+        return {"models": out, "total_bytes": total, "folder": str(models.MODELS_DIR),
+                "loaded": self.engine.ready}
+
+    def api_use_model(self, id):
+        if id not in models.BY_ID:
+            raise ValueError("unknown model")
+        if models.local_path(id):
+            self._switch_model(id)
+        else:
+            self.pending_switch[models.BY_ID[id]["kind"]] = id
+            self.downloads.start(id)
+        self.dashboard.emit("models_changed", {})
+
+    def api_delete_model(self, id):
+        if id in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
+            raise ValueError("That model is in use. Switch to another one first.")
+        self.jobs.put(("delete", id))
+
+    def api_free_memory(self):
+        self.jobs.put(("unload",))
+
+    def api_reveal_models(self):
+        models.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["open", str(models.MODELS_DIR)])
 
     def api_record_shortcut(self, name):
         if not self.hotkey:
