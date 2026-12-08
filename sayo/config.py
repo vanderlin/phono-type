@@ -1,11 +1,29 @@
 """App identity, paths and default settings. Settings themselves live in the database."""
+import os
 from pathlib import Path
 
-APP_NAME = "Sayo"
-BUNDLE_ID = "local.sayo.dictation"
+APP_NAME = "Phono Type"  # what people see; also the folder names and the Keychain service
+DISPLAY_NAME = APP_NAME
+# The app was called Sayo until 2026-12; migrate_from_sayo() moves its data over once.
+OLD_NAME = "Sayo"
+# The launcher passes the real bundle id; local.sayo.dictation is the direct-download build.
+BUNDLE_ID = os.environ.get("SAYO_BUNDLE_ID") or "local.sayo.dictation"
+
+# Mac App Store edition: sandboxed, no Accessibility API, listen-only hotkey tap.
+# Set by the MAS launcher (SAYO_MAS=1). Inside the sandbox Path.home() is the app's
+# container (~/Library/Containers/<bundle id>/Data), so every path below lands there.
+MAS = os.environ.get("SAYO_MAS") == "1"
 
 APP_DIR = Path.home() / "Library" / "Application Support" / APP_NAME
+LOG_DIR = Path.home() / "Library" / "Logs" / APP_NAME
+# Models: the MAS edition keeps them in its container; the direct build keeps using the
+# shared Hugging Face cache (~/.cache/huggingface) so existing downloads are reused.
+MODELS_DIR = APP_DIR / "models"
+if MAS:
+    os.environ.setdefault("HF_HOME", str(MODELS_DIR))
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 DB_PATH = APP_DIR / "sayo.db"
+OLD_APP_DIR = Path.home() / "Library" / "Application Support" / OLD_NAME
 LEGACY_DIR = Path.home() / "Library" / "Application Support" / "VTT"
 # Database from when the app was called Utter; copied over on first launch as Sayo.
 PREVIOUS_DB = Path.home() / "Library" / "Application Support" / "Utter" / "utter.db"
@@ -29,6 +47,8 @@ DEFAULTS = {
     "show_idle_pill": True,
     "add_trailing_space": True,
     "restore_clipboard": True,
+    # Post ⌘V after copying. Off = copy only and tell the user to paste (MAS fallback).
+    "auto_paste": True,
     "min_hold_seconds": 0.25,
     "double_tap_seconds": 0.35,
     "input_device": None,
@@ -79,3 +99,43 @@ def style_for(cfg: dict, bundle_id: str | None) -> str:
             if pattern == bundle_id:
                 return style
     return "default"
+
+
+def migrate_from_sayo() -> bool:
+    """One-time move of ~/Library/Application Support/Sayo (database, models, settings) to
+    the Phono Type folder: renames on the same disk, so it is instant and nothing
+    re-downloads. Runs while the new folder has no database yet (something may already
+    have created it empty). In the App Sandbox home is the app's container, so this only
+    moves the container's own Sayo folder (left by earlier TestFlight builds), never the
+    direct-download app's data. Skipped while an old Sayo copy is still running."""
+    import fcntl
+    import shutil
+
+    if not OLD_APP_DIR.is_dir() or (APP_DIR / "sayo.db").exists():
+        return False
+    lock = OLD_APP_DIR / "app.lock"
+    if lock.exists():
+        fd = os.open(str(lock), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # held => Sayo is running
+        except OSError:
+            print("[sayo] Sayo is still running; not moving its data yet")
+            return False
+        finally:
+            os.close(fd)
+    if not APP_DIR.exists():
+        APP_DIR.parent.mkdir(parents=True, exist_ok=True)
+        OLD_APP_DIR.rename(APP_DIR)
+    else:
+        for item in OLD_APP_DIR.iterdir():
+            dest = APP_DIR / item.name
+            if dest.is_dir() and item.is_dir() and not any(dest.iterdir()):
+                dest.rmdir()
+            if not dest.exists():
+                item.rename(dest)
+        if not any(OLD_APP_DIR.iterdir()):
+            OLD_APP_DIR.rmdir()
+        else:
+            shutil.move(str(OLD_APP_DIR), str(APP_DIR / "from-sayo"))  # leftovers, kept
+    print(f"[sayo] moved {OLD_APP_DIR} to {APP_DIR}")
+    return True

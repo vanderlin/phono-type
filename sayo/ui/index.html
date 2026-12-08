@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Sayo</title>
+<title>Phono Type</title>
 <style>
 :root {
   --bg: #f7f6f3; --side: #efede8; --card: #ffffff; --line: #e6e3dc; --line-2: #d9d5cc;
@@ -187,7 +187,7 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
 <aside>
   <div class="brand">
     <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#eee"/><path fill="#000" fill-rule="evenodd" d="M10.90,32.00 a21.10,21.10 0 1,0 42.20,0 a21.10,21.10 0 1,0 -42.20,0 Z M27.78,32.00 a4.22,4.22 0 1,0 8.44,0 a4.22,4.22 0 1,0 -8.44,0 Z"/><circle cx="13.01" cy="13.01" r="2.11" fill="#000"/><rect x="13.01" y="10.90" width="18.99" height="0.7" fill="#000"/><rect x="10.90" y="13.01" width="0.7" height="18.99" fill="#000"/></svg>
-    <b>Sayo</b>
+    <b>Phono Type</b>
   </div>
   <nav>
     <a data-page="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
@@ -264,7 +264,7 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
   <!-- SNIPPETS -->
   <section class="page" id="page-snippets">
     <h1>Snippets</h1>
-    <p class="sub">Say a short cue and Sayo inserts the full text: links, addresses, sign-offs.</p>
+    <p class="sub">Say a short cue and Phono Type inserts the full text: links, addresses, sign-offs.</p>
     <div class="card">
       <form id="snipForm" class="grid" style="grid-template-columns:220px 1fr auto;align-items:start">
         <input type="text" id="snipTrigger" placeholder="When I say… (e.g. my address)">
@@ -278,7 +278,7 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
   <!-- STYLE -->
   <section class="page" id="page-style">
     <h1>Style</h1>
-    <p class="sub">Sayo changes its tone to suit the app you're dictating into.</p>
+    <p class="sub">Phono Type changes its tone to suit the app you're dictating into.</p>
     <div class="grid" style="grid-template-columns:1fr 1fr" id="styleCards"></div>
     <div class="card section">
       <h2>Apps</h2>
@@ -310,7 +310,7 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
     </div>
     <div class="card section">
       <h2>Models</h2>
-      <p class="note" style="margin-top:0">Local models run on this Mac: pick one to download it, and Sayo switches over when it's ready. Apple engines are built into macOS. Cloud engines send the transcript (never the audio) to that company and bill your API account.</p>
+      <p class="note" style="margin-top:0">Local models run on this Mac: pick one to download it, and Phono Type switches over when it's ready. Apple engines are built into macOS. Cloud engines send the transcript (never the audio) to that company and bill your API account.</p>
       <h3 class="mgroup">Speech recognition</h3>
       <div id="speechModels"></div>
       <h3 class="mgroup">Cleanup &amp; Command Mode</h3>
@@ -601,8 +601,9 @@ const TOGGLES = [
   ['sounds', 'Sounds', 'Play a soft sound when dictation starts and stops.'],
   ['show_idle_pill', 'Show pill when idle', 'Keep a small indicator at the bottom of the screen.'],
   ['add_trailing_space', 'Space after sentences', 'So consecutive dictations flow together.'],
+  ['auto_paste', 'Paste automatically', 'Insert the text at the cursor. Off: copy it, and you press ⌘V.'],
   ['restore_clipboard', 'Restore clipboard', 'Put back what you had copied after inserting text.'],
-  ['launch_at_login', 'Open at login', 'Start Sayo automatically when you log in.'],
+  ['launch_at_login', 'Open at login', 'Start Phono Type automatically when you log in.'],
 ];
 let recording = null;
 async function loadSettings() {

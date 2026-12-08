@@ -1,4 +1,4 @@
-"""Sayo — local hold-to-talk dictation for macOS. Menu bar app + dashboard."""
+"""Phono Type (formerly Sayo) — local hold-to-talk dictation for macOS. Menu bar app + dashboard."""
 import os
 import plistlib
 import queue
@@ -15,7 +15,9 @@ import rumps
 import sounddevice as sd
 from AppKit import (
     NSApplication, NSApplicationActivationPolicyAccessory, NSPasteboard, NSPasteboardTypeString,
+    NSWorkspace,
 )
+from Foundation import NSURL
 from PyObjCTools import AppHelper
 
 from . import brand, config, keys, models, system
@@ -26,7 +28,7 @@ from .hotkey import ALL_MODS, FN, IDLE, Hotkey, label
 from .overlay import Overlay
 from .store import Store
 
-LOG_PATH = Path.home() / "Library" / "Logs" / config.APP_NAME / "sayo.log"
+LOG_PATH = config.LOG_DIR / "sayo.log"
 LOGIN_AGENT = Path.home() / "Library" / "LaunchAgents" / f"{config.BUNDLE_ID}.login.plist"
 
 LANGUAGES = [[None, "Auto-detect"], ["en", "English"], ["es", "Spanish"], ["fr", "French"],
@@ -61,7 +63,7 @@ _install_reopen_handler()
 
 class Sayo(rumps.App):
     def __init__(self, background=False):
-        super().__init__(config.APP_NAME, title=None, quit_button=None)
+        super().__init__(config.DISPLAY_NAME, title=None, quit_button=None)
         self.background = background
         self.store = Store()
         self.cfg = self.store.build_cfg()
@@ -85,7 +87,7 @@ class Sayo(rumps.App):
         self.cleanup_item.state = int(bool(self.cfg["ai_cleanup"]))
         self.recent_menu = rumps.MenuItem("Recent")
         self.menu = [
-            rumps.MenuItem(f"Open {config.APP_NAME}", callback=lambda _: self.open_dashboard(),
+            rumps.MenuItem(f"Open {config.DISPLAY_NAME}", callback=lambda _: self.open_dashboard(),
                            key=","),
             self.status_item,
             None,
@@ -93,7 +95,7 @@ class Sayo(rumps.App):
             self.recent_menu,
             rumps.MenuItem("Retry Last Dictation", callback=lambda _: self.retry_failed()),
             None,
-            rumps.MenuItem(f"Quit {config.APP_NAME}", callback=lambda _: rumps.quit_application(),
+            rumps.MenuItem(f"Quit {config.DISPLAY_NAME}", callback=lambda _: rumps.quit_application(),
                            key="q"),
         ]
         self._rebuild_recent()
@@ -120,6 +122,8 @@ class Sayo(rumps.App):
             self.open_dashboard()
 
     def _install_hotkey(self, timer=None):
+        if config.MAS:
+            return self._install_hotkey_mas(timer)
         if not system.accessibility_trusted(prompt=timer is None):
             self._set_status("Needs Accessibility permission", "err", fix="accessibility")
             if timer is None:
@@ -133,6 +137,31 @@ class Sayo(rumps.App):
             self.on_command, self.cfg["min_hold_seconds"], self.cfg["double_tap_seconds"])
         if not self.hotkey.install():
             self._set_status("Can't read the keyboard — check Input Monitoring", "err", fix="input_monitoring")
+            return
+        if self.engine.ready:
+            self._set_ready()
+
+    def _install_hotkey_mas(self, timer=None):
+        """Sandboxed edition: a listen-only tap needs Input Monitoring, not Accessibility.
+        Auto-paste separately needs the post-event grant; without it text is copied only."""
+        if not system.listen_access(prompt=timer is None):
+            self._set_status("Needs Input Monitoring permission", "err", fix="input_monitoring")
+            if timer is None:
+                self._perm_timer = rumps.Timer(self._install_hotkey, 2.0)
+                self._perm_timer.start()
+            return
+        if timer is not None:
+            timer.stop()
+        if self.cfg.get("auto_paste", True):
+            system.post_access(prompt=True)  # one-time system prompt; falls back to copy
+        self.hotkey = Hotkey(
+            self.cfg["shortcuts"], self.on_start, self.on_stop, self.on_cancel, self.on_lock,
+            self.on_command, self.cfg["min_hold_seconds"], self.cfg["double_tap_seconds"],
+            listen_only=True)
+        if not self.hotkey.install():
+            self.hotkey = None
+            self._set_status("Can't read the keyboard — check Input Monitoring", "err",
+                             fix="input_monitoring")
             return
         if self.engine.ready:
             self._set_ready()
@@ -350,7 +379,7 @@ class Sayo(rumps.App):
 
     def retry_failed(self):
         if not self.failed:
-            rumps.notification(config.APP_NAME, "", "Nothing to retry.", sound=False)
+            rumps.notification(config.DISPLAY_NAME, "", "Nothing to retry.", sound=False)
             return
         session, audio = self.failed
         self.failed = None
@@ -418,7 +447,7 @@ class Sayo(rumps.App):
         if session is None:
             return
         if len(audio) > 16000 * 0.5 and not np.any(audio):
-            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo", session)
+            on_main(self._flash_error, f"Mic is silent — allow Microphone access for {config.APP_NAME}", session)
             return
         if is_silent(audio):
             on_main(self._back_to_idle)
@@ -469,17 +498,23 @@ class Sayo(rumps.App):
             if session.get("pid") and system.frontmost_pid() != session["pid"]:
                 # You switched apps while it was working: don't type into the wrong one.
                 system.copy_text(text)
-                on_main(rumps.notification, config.APP_NAME, "",
+                on_main(rumps.notification, config.DISPLAY_NAME, "",
                         f"Copied to the clipboard: you switched away from {session['app'] or 'the app'}.",
                         sound=False)
             else:
-                system.paste_text(text, restore=self.cfg.get("restore_clipboard", True))
+                pasted = system.paste_text(text, restore=self.cfg.get("restore_clipboard", True),
+                                           auto_paste=self.cfg.get("auto_paste", True))
+                if not pasted:
+                    on_main(self._copied_only)
             row = self.store.add_dictation(
                 app_name=session["app"], bundle_id=session["bundle"], mode=mode, style=style,
                 raw=raw, text=text.strip(), audio_s=audio_s,
                 whisper_ms=int((t1 - t0) * 1000), llm_ms=int((t2 - t1) * 1000))
             on_main(self._after_dictation, row)
         on_main(self._back_to_idle)
+
+    def _copied_only(self):
+        rumps.notification(config.DISPLAY_NAME, "", "Copied — press ⌘V to paste", sound=False)
 
     def _after_dictation(self, row):
         self._rebuild_recent()
@@ -495,7 +530,7 @@ class Sayo(rumps.App):
         dictation must not cut off one that is recording now."""
         self._sound("Basso")
         print(f"[sayo] {message}")
-        rumps.notification(config.APP_NAME, "", message, sound=False)
+        rumps.notification(config.DISPLAY_NAME, "", message, sound=False)
         if self.session is not None and session is not self.session:
             return
         if self.session is not None:
@@ -616,8 +651,8 @@ class Sayo(rumps.App):
         values = {k: self.cfg.get(k) for k in (
             "ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard",
             "input_device", "language", "unload_after_minutes", "auto_delete_models",
-            "openai_model")}
-        values["launch_at_login"] = LOGIN_AGENT.exists()
+            "openai_model", "auto_paste")}
+        values["launch_at_login"] = launch_at_login_enabled()
         add = lambda opts, cur: opts if any(o[0] == cur for o in opts) else opts + [[cur, cur]]  # noqa: E731
         return {
             "values": values,
@@ -627,6 +662,7 @@ class Sayo(rumps.App):
             "unload_choices": UNLOAD_CHOICES,
             "accessibility": system.accessibility_trusted(prompt=False),
             "db_path": str(config.DB_PATH),
+            "edition": "mas" if config.MAS else "direct",
         }
 
     def api_set_setting(self, key, value):
@@ -698,7 +734,7 @@ class Sayo(rumps.App):
 
     def api_reveal_models(self):
         models.MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        subprocess.Popen(["open", str(models.MODELS_DIR)])
+        NSWorkspace.sharedWorkspace().openURL_(NSURL.fileURLWithPath_(str(models.MODELS_DIR)))
 
     def api_record_shortcut(self, name):
         if not self.hotkey:
@@ -741,25 +777,58 @@ class Sayo(rumps.App):
         self.api_fix("accessibility")
 
     def api_fix(self, fix=None):
-        """Ask macOS for the missing permission (its own prompt adds Sayo to the list) and
-        open the matching System Settings page, with Sayo in front so it is easy to find."""
+        """Ask macOS for the missing permission (its own prompt adds the app to the list) and
+        open the matching System Settings page, with the app in front so it is easy to find."""
         fix = fix or self.status.get("fix") or "accessibility"
         if fix == "accessibility":
             system.accessibility_trusted(prompt=True)
             pane = "Privacy_Accessibility"
         else:
+            if config.MAS:
+                system.listen_access(prompt=True)
             pane = "Privacy_ListenEvent"
-        subprocess.Popen(["open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"])
+        _open_url(f"x-apple.systempreferences:com.apple.preference.security?{pane}")
 
     def api_reveal_data(self):
-        subprocess.Popen(["open", "-R", str(config.DB_PATH)])
+        # NSWorkspace instead of /usr/bin/open: works the same inside the App Sandbox.
+        NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(
+            [NSURL.fileURLWithPath_(str(config.DB_PATH))])
 
     def api_open_logs(self):
-        subprocess.Popen(["open", "-a", "Console", str(LOG_PATH)])
+        if config.MAS:  # Console can't be launched with a file from the sandbox reliably
+            NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(
+                [NSURL.fileURLWithPath_(str(LOG_PATH))])
+        else:
+            subprocess.Popen(["open", "-a", "Console", str(LOG_PATH)])
+
+
+def _open_url(url: str):
+    NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+
+
+def _login_service():
+    from ServiceManagement import SMAppService
+
+    return SMAppService.mainAppService()
+
+
+def launch_at_login_enabled() -> bool:
+    if config.MAS:
+        return _login_service().status() == 1  # SMAppServiceStatusEnabled
+    return LOGIN_AGENT.exists()
 
 
 def set_launch_at_login(enabled: bool):
-    """A per-user LaunchAgent that opens the app quietly (no dashboard) at login."""
+    """A per-user LaunchAgent that opens the app quietly (no dashboard) at login.
+    The sandboxed edition can't write ~/Library/LaunchAgents; it registers itself as a
+    login item with SMAppService instead (macOS 13+)."""
+    if config.MAS:
+        svc = _login_service()
+        ok, err = (svc.registerAndReturnError_(None) if enabled
+                   else svc.unregisterAndReturnError_(None))
+        if not ok:
+            print(f"[sayo] login item: {err}")
+        return
     if not enabled:
         LOGIN_AGENT.unlink(missing_ok=True)
         return
@@ -793,6 +862,11 @@ def _use_real_python_for_children():
     """Safeguard 2: helper processes must run plain Python, never this app binary."""
     import multiprocessing
 
+    bundled = os.environ.get("SAYO_PYTHON")  # MAS bundle: Contents/Helpers/sayo-python
+    if bundled and os.path.exists(bundled):
+        sys.executable = bundled
+        multiprocessing.set_executable(bundled)
+        return
     venv_python = Path(__file__).resolve().parent.parent / ".venv" / "bin" / "python"
     if venv_python.exists():
         sys.executable = str(venv_python)
@@ -801,7 +875,10 @@ def _use_real_python_for_children():
 
 def main():
     global _APP
+    config.migrate_from_sayo()
     _lock = _single_instance_or_exit()  # noqa: F841
+    if not config.MAS and LOGIN_AGENT.exists():
+        set_launch_at_login(True)  # rewrite: it may still point at the old Sayo.app
     _use_real_python_for_children()
     NSApplication.sharedApplication().setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     _APP = Sayo(background="--background" in sys.argv)

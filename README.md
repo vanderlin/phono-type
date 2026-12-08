@@ -1,4 +1,6 @@
-# Sayo
+# Phono Type
+
+(Formerly Sayo. The code, the `sayo` Python package and the repo keep the old name.)
 
 Local voice dictation for macOS. Hold a key, talk, let go, and polished text appears wherever your cursor is, in any app.
 
@@ -6,7 +8,7 @@ By default everything runs on your Mac (Apple Silicon, MLX): no audio or text le
 
 ## How it works
 
-| You do | Sayo does |
+| You do | Phono Type does |
 |---|---|
 | **Hold `fn`**, speak, release | Transcribes, cleans up, and inserts the text at the cursor |
 | Hold `fn`, tap **Space** | Locks into hands-free mode; press `fn` again to finish |
@@ -29,7 +31,7 @@ A small pill at the bottom of the screen shows a live waveform while you talk an
 
 ## Dashboard
 
-Click the menu bar icon › **Open Sayo** (or open the app from the Dock or Spotlight).
+Click the menu bar icon › **Open Phono Type** (or open the app from the Dock or Spotlight).
 
 - **Home**: words dictated, speaking speed, time saved, streak, a 30-day chart and your top apps
 - **History**: every dictation, searchable, with copy, view-original and delete
@@ -38,7 +40,7 @@ Click the menu bar icon › **Open Sayo** (or open the app from the Dock or Spot
 - **Style**: the tone for each kind of app, and what each tone means
 - **Settings**: shortcuts, microphone, language, models, sounds, launch at login and privacy
 
-Everything is stored in a small SQLite database at `~/Library/Application Support/Sayo/sayo.db`.
+Everything is stored in a small SQLite database at `~/Library/Application Support/Phono Type/sayo.db`. Data from before the rename (`…/Application Support/Sayo`) is moved there on first launch.
 
 ## Install
 
@@ -48,22 +50,22 @@ Requires an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and the Xcode c
 git clone https://github.com/vanderlin/sayo.git ~/sayo
 cd ~/sayo
 uv sync --python 3.12
-./packaging/build_app.sh     # creates ~/Applications/Sayo.app
-open ~/Applications/Sayo.app
+./packaging/build_app.sh     # creates ~/Applications/Phono Type.app
+open "$HOME/Applications/Phono Type.app"
 ```
 
-The first launch downloads the default models, about 5 GB, into `~/Library/Application Support/Sayo/models`.
+The first launch downloads the default models, about 5 GB, into `~/Library/Application Support/Phono Type/models`.
 
-Then grant **Sayo** two permissions in System Settings › Privacy & Security:
+Then grant **Phono Type** two permissions in System Settings › Privacy & Security:
 
-- **Accessibility**: needed to watch the shortcut and to paste. Sayo asks for it.
+- **Accessibility**: needed to watch the shortcut and to paste. Phono Type asks for it.
 - **Microphone**: macOS asks the first time you dictate.
 
-The app is signed ad hoc, so after a rebuild macOS may ask for Accessibility again. If the shortcut stops working, remove Sayo from the Accessibility list and add it back.
+The app is signed ad hoc, so after a rebuild macOS may ask for Accessibility again. If the shortcut stops working, remove Phono Type from the Accessibility list and add it back.
 
 Stop `fn` from opening the emoji picker: System Settings › Keyboard › "Press 🌐 key to" → **Do Nothing**.
 
-To start Sayo at login, turn on **Launch at login** in Settings.
+To start Phono Type at login, turn on **Launch at login** in Settings.
 
 The app bundle runs Python from this folder's `.venv`, so keep the folder where it is after building.
 
@@ -90,9 +92,9 @@ Pick them in Settings › Models. Local models download when you choose them; sw
 | Claude Haiku / Sonnet / Opus 5.5 | Anthropic's API | needs an Anthropic API key |
 | OpenAI | OpenAI's API | needs an OpenAI API key; you choose the model (default `gpt-5-mini`) |
 
-Cloud engines receive only the transcript, never audio. API keys are stored in the macOS Keychain, and API usage is billed to your API account, separately from a Claude or ChatGPT subscription. If a cloud call fails (offline, bad key), Sayo still types a basic tidy of the transcript.
+Cloud engines receive only the transcript, never audio. API keys are stored in the macOS Keychain, and API usage is billed to your API account, separately from a Claude or ChatGPT subscription. If a cloud call fails (offline, bad key), Phono Type still types a basic tidy of the transcript.
 
-Apple's engines run through a small Swift helper (`packaging/sayo_apple.swift`) that Sayo compiles on first use.
+Apple's engines run through a small Swift helper (`packaging/sayo_apple.swift`) that the app compiles on first use (the App Store build ships it precompiled).
 
 **Free memory when idle** (Settings › Memory) unloads local models after a few minutes without dictation.
 
@@ -106,7 +108,7 @@ uv run pytest                        # fast tests: cleanup guard, fallback tidy,
 uv run python tests/engine_test.py   # synthesize speech with `say` and run the whole pipeline (needs ffmpeg)
 ```
 
-Logs: `~/Library/Logs/Sayo/sayo.log`.
+Logs: `~/Library/Logs/Phono Type/sayo.log`.
 
 | File | What it does |
 |---|---|
@@ -123,3 +125,10 @@ Logs: `~/Library/Logs/Sayo/sayo.log`.
 | `sayo/store.py` | SQLite history, dictionary, snippets and settings |
 | `sayo/brand.py` | The icon, drawn in code |
 | `packaging/` | App bundle build and native launcher |
+
+### Mac App Store build
+
+`packaging/build_mas.sh` builds a self-contained, sandboxed `Phono Type.app` (Python and all
+packages inside the bundle) for the Mac App Store. That edition uses Input Monitoring
+instead of Accessibility and can fall back to copy-only insertion. See
+[docs/app-store.md](docs/app-store.md) for what differs and what's left to do.

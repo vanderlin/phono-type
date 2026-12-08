@@ -1,7 +1,8 @@
 #!/bin/zsh
-# Builds ~/Applications/Sayo.app: a native launcher that embeds this project's Python.
+# Builds ~/Applications/Phono Type.app (formerly Sayo.app): a native launcher that embeds this project's Python.
 set -e
-NAME="Sayo"
+NAME="Phono Type"
+EXE="PhonoType"
 BUNDLE_ID="local.sayo.dictation"
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$HOME/Applications/$NAME.app"
@@ -25,8 +26,10 @@ done
 iconutil -c icns "$ICONSET" -o "$BUILD/$NAME.icns"
 
 rm -rf "$APP"
+# Same bundle id as before the rename: drop the old copy so Spotlight and the Dock don't show two.
+[ -f "$HOME/Applications/Sayo.app/Contents/MacOS/Sayo" ] && rm -rf "$HOME/Applications/Sayo.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-clang -O2 -o "$APP/Contents/MacOS/$NAME" packaging/launcher.c \
+clang -O2 -o "$APP/Contents/MacOS/$EXE" packaging/launcher.c \
   -I"$PYHOME/include/python$PYVER" -L"$PYHOME/lib" -lpython$PYVER -Wl,-rpath,"$PYHOME/lib" \
   -DPROJECT_DIR="\"$PROJECT\"" -DPYTHON_HOME="\"$PYHOME\"" -DSITE_PACKAGES="\"$SITE\""
 cp "$BUILD/$NAME.icns" "$APP/Contents/Resources/$NAME.icns"
@@ -38,7 +41,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key><string>$NAME</string>
+  <key>CFBundleExecutable</key><string>$EXE</string>
   <key>CFBundleIconFile</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>2</string>
@@ -47,7 +50,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>$NAME listens only while you hold your dictation shortcut, and transcribes on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>$NAME listens only while you hold your dictation shortcut.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP"

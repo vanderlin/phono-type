@@ -2,8 +2,11 @@
 
 Both live in Swift-only frameworks, so a small helper (packaging/sayo_apple.swift) does the
 work. It is compiled on first use and kept running; requests are JSON lines over a pipe.
+The App Store build ships it precompiled (Contents/Helpers/sayo-apple, set in SAYO_APPLE_HELPER):
+the sandbox can't run swiftc, and App Review forbids compiling code at runtime.
 """
 import json
+import os
 import select
 import subprocess
 import tempfile
@@ -16,7 +19,8 @@ import numpy as np
 from . import config
 
 SOURCE = Path(__file__).resolve().parent.parent / "packaging" / "sayo_apple.swift"
-BINARY = config.APP_DIR / "bin" / "sayo-apple"
+BUNDLED = os.environ.get("SAYO_APPLE_HELPER")
+BINARY = Path(BUNDLED) if BUNDLED else config.APP_DIR / "bin" / "sayo-apple"
 
 
 class AppleError(Exception):
@@ -29,6 +33,10 @@ class Helper:
         self.lock = threading.Lock()
 
     def _build(self):
+        if BUNDLED:
+            if not BINARY.exists():
+                raise AppleError("The Apple helper is missing from the app bundle")
+            return
         if BINARY.exists() and BINARY.stat().st_mtime >= SOURCE.stat().st_mtime:
             return
         BINARY.parent.mkdir(parents=True, exist_ok=True)

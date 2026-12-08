@@ -6,6 +6,11 @@ Three bindable actions:
   command     hold to talk; edits the selected text (or writes new text).
   hands_free  press once to start, press again to finish.
 Esc cancels. A binding is {"type": "modifier"|"key", "key": keycode, "mods": flags}.
+
+listen_only=True (Mac App Store edition): the tap only observes, which needs Input
+Monitoring instead of Accessibility and works in the App Sandbox. Keys can't be swallowed
+there, so Space-to-lock is off (it would type a space) and Esc / key shortcuts also reach
+the frontmost app. Modifier shortcuts such as fn and fn+⌃ behave exactly the same.
 """
 import time
 
@@ -14,7 +19,7 @@ from Quartz import (
     CGEventGetIntegerValueField, CGEventMaskBit, CGEventTapCreate, CGEventTapEnable,
     kCFRunLoopCommonModes, kCGEventFlagsChanged, kCGEventKeyDown, kCGEventKeyUp,
     kCGEventTapDisabledByTimeout, kCGEventTapDisabledByUserInput, kCGEventTapOptionDefault,
-    kCGHeadInsertEventTap, kCGKeyboardEventAutorepeat, kCGKeyboardEventKeycode,
+    kCGEventTapOptionListenOnly, kCGHeadInsertEventTap, kCGKeyboardEventAutorepeat, kCGKeyboardEventKeycode,
     kCGSessionEventTap,
 )
 
@@ -61,8 +66,9 @@ IDLE, HOLD, LOCKED = "idle", "hold", "locked"
 
 class Hotkey:
     def __init__(self, shortcuts, on_start, on_stop, on_cancel, on_lock, on_command,
-                 min_hold=0.25, double_tap=0.35):
+                 min_hold=0.25, double_tap=0.35, listen_only=False):
         self.shortcuts = shortcuts
+        self.listen_only = listen_only
         self.on_start, self.on_stop, self.on_cancel = on_start, on_stop, on_cancel
         self.on_lock, self.on_command = on_lock, on_command
         self.min_hold, self.double_tap = min_hold, double_tap
@@ -81,8 +87,9 @@ class Hotkey:
     def install(self) -> bool:
         mask = (CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown)
                 | CGEventMaskBit(kCGEventKeyUp))
+        option = kCGEventTapOptionListenOnly if self.listen_only else kCGEventTapOptionDefault
         self.tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
-                                    kCGEventTapOptionDefault, mask, self._callback, None)
+                                    option, mask, self._callback, None)
         if self.tap is None:
             return False
         src = CFMachPortCreateRunLoopSource(None, self.tap, 0)
@@ -211,7 +218,8 @@ class Hotkey:
                 self.on_cancel(quiet=False)
                 self._swallow_up.add(kc)
                 return None
-            if self.state == HOLD and kc == KC_SPACE and self.active == "dictate":
+            if (self.state == HOLD and kc == KC_SPACE and self.active == "dictate"
+                    and not self.listen_only):
                 self.state = LOCKED
                 self.on_lock()
                 self._swallow_up.add(kc)
