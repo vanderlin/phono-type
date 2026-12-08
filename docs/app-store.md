@@ -299,3 +299,30 @@ and the 4 GB first-run download. The permission checks in the test above reporte
 - The App Store name decision (§5), privacy policy page, and screenshots.
 - Optional: "Import from Sayo (direct download)" using an open panel pointed at
   `~/Library/Application Support/Sayo/sayo.db`, since the sandbox can't read it otherwise.
+
+## 9. TestFlight setup (done 2026-12-08)
+
+Under team 54HZN6M8HM:
+
+- Certificates: **Apple Distribution** and **Mac Installer Distribution** (both expire
+  2027-12-08). Their private keys are only in the login keychain. Export a backup from
+  Keychain Access (My Certificates → right-click → Export) to somewhere safe.
+- App ID **com.vanderlin.sayo** ("Sayo Mac").
+- Profile **"Sayo macOS App Store"** (Mac App Store Connect, OSX), saved at
+  `~/.sayo-signing/Sayo_macOS_App_Store.provisionprofile`. An iOS profile named
+  "Sayo Mac App Store" was created by mistake first. It is unused and can be deleted in the
+  portal.
+
+Build, sign and upload in one command, once the App Store Connect record exists:
+
+```bash
+VENV=<repo>/.venv BUNDLE_ID=com.vanderlin.sayo TEAM_ID=54HZN6M8HM VERSION=0.2 BUILD_NUMBER=1 \
+SIGN_ID="Apple Distribution: Todd Vanderlin (54HZN6M8HM)" \
+INSTALLER_ID="3rd Party Mac Developer Installer: Todd Vanderlin (54HZN6M8HM)" \
+PROFILE=$HOME/.sayo-signing/Sayo_macOS_App_Store.provisionprofile PROFILE_NAME="Sayo macOS App Store" \
+UPLOAD=1 packaging/build_mas.sh
+```
+
+Raise `BUILD_NUMBER` for every upload. `DESTINATION=export` runs the same flow without
+uploading. That flow was verified locally: Xcode re-signs and re-packages the archive and
+keeps the helper's sandbox + inherit entitlements.

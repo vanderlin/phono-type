@@ -160,4 +160,58 @@ if [ -n "$INSTALLER_ID" ]; then
   productbuild --component "$APP" /Applications --sign "$INSTALLER_ID" "$OUT/$NAME.pkg"
   echo "Built $OUT/$NAME.pkg — upload it with Transporter."
 fi
+
+# UPLOAD=1: wrap the signed app in an .xcarchive and hand it to xcodebuild, which uploads
+# to App Store Connect with the account signed in to Xcode (no password here). Needs
+# TEAM_ID, PROFILE_NAME (the profile's name in the developer portal) and an App Store
+# Connect app record for BUNDLE_ID.
+if [ "${UPLOAD:-0}" = 1 ]; then
+  : "${TEAM_ID:?}" "${PROFILE_NAME:?set PROFILE_NAME to the provisioning profile name}"
+  echo "==> Archive + upload"
+  if [ -n "$PROFILE" ]; then
+    UUID=$(security cms -D -i "$PROFILE" | plutil -extract UUID raw -)
+    mkdir -p "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+    cp "$PROFILE" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$UUID.provisionprofile"
+  fi
+  ARCH="$OUT/$NAME.xcarchive"
+  rm -rf "$ARCH"; mkdir -p "$ARCH/Products/Applications"
+  ditto "$APP" "$ARCH/Products/Applications/$NAME.app"
+  cat > "$ARCH/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>ApplicationProperties</key><dict>
+    <key>ApplicationPath</key><string>Applications/$NAME.app</string>
+    <key>Architectures</key><array><string>arm64</string></array>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
+    <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+    <key>SigningIdentity</key><string>$SIGN_ID</string>
+    <key>Team</key><string>$TEAM_ID</string>
+  </dict>
+  <key>ArchiveVersion</key><integer>2</integer>
+  <key>CreationDate</key><date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
+  <key>Name</key><string>$NAME</string>
+  <key>SchemeName</key><string>$NAME</string>
+</dict></plist>
+PLIST
+  cat > "$OUT/ExportOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>${DESTINATION:-upload}</string>
+  <key>teamID</key><string>$TEAM_ID</string>
+  <key>signingStyle</key><string>manual</string>
+  <key>signingCertificate</key><string>Apple Distribution</string>
+  <key>installerSigningCertificate</key><string>3rd Party Mac Developer Installer</string>
+  <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE_NAME</string></dict>
+  <key>uploadSymbols</key><false/>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+PLIST
+  rm -rf "$OUT/export"
+  xcodebuild -exportArchive -archivePath "$ARCH" -exportPath "$OUT/export" \
+    -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates
+fi
 du -sh "$APP" | awk '{print "Built '"$APP"' ("$1")"}'
