@@ -95,19 +95,23 @@ echo "==> Apple speech / Intelligence helper (precompiled; App Review forbids co
 xcrun swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
   "$PROJECT/packaging/sayo_apple.swift" -o "$C/Helpers/sayo-apple"
 
-echo "==> Icon"
-ICONBUILD="$PROJECT/packaging/build"
-mkdir -p "$ICONBUILD"
-if [ ! -f "$ICONBUILD/Sayo.icns" ]; then
-  (cd "$PROJECT" && "$PY" -c "from sayo import brand; brand.render_icon_png('$ICONBUILD/icon_1024.png')")
-  ICONSET="$ICONBUILD/Sayo.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICONSET" -o "$ICONBUILD/Sayo.icns"
-fi
-cp "$ICONBUILD/Sayo.icns" "$C/Resources/AppIcon.icns"
+echo "==> Icon (asset catalog: App Store Connect and TestFlight read AppIcon from Assets.car)"
+ICONDIR="$OUT/icon"; rm -rf "$ICONDIR"; mkdir -p "$ICONDIR"
+(cd "$PROJECT" && "$PY" -c "from sayo import brand; brand.render_icon_png('$ICONDIR/icon_1024.png')")
+SET="$ICONDIR/Assets.xcassets/AppIcon.appiconset"; mkdir -p "$SET"
+IMAGES=""
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$ICONDIR/icon_1024.png" --out "$SET/icon_${s}.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) "$ICONDIR/icon_1024.png" --out "$SET/icon_${s}@2x.png" >/dev/null
+  IMAGES+="{\"idiom\":\"mac\",\"size\":\"${s}x${s}\",\"scale\":\"1x\",\"filename\":\"icon_${s}.png\"},"
+  IMAGES+="{\"idiom\":\"mac\",\"size\":\"${s}x${s}\",\"scale\":\"2x\",\"filename\":\"icon_${s}@2x.png\"},"
+done
+printf '{"images":[%s],"info":{"version":1,"author":"xcode"}}' "${IMAGES%,}" > "$SET/Contents.json"
+printf '{"info":{"version":1,"author":"xcode"}}' > "$ICONDIR/Assets.xcassets/Contents.json"
+xcrun actool "$ICONDIR/Assets.xcassets" --compile "$C/Resources" --platform macosx \
+  --minimum-deployment-target 14.0 --app-icon AppIcon --output-format human-readable-text \
+  --output-partial-info-plist "$ICONDIR/partial.plist" >/dev/null
+[ -f "$C/Resources/Assets.car" ] && [ -f "$C/Resources/AppIcon.icns" ] || { echo "actool produced no icon"; exit 1; }
 
 echo "==> Info.plist"
 cat > "$C/Info.plist" <<PLIST
@@ -119,6 +123,7 @@ cat > "$C/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>$EXE</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
