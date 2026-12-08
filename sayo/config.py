@@ -64,7 +64,9 @@ DEFAULTS = {
     },
 }
 
-DEFAULT_SNIPPETS = {"my calendar link": "https://cal.example.com/me"}
+DEFAULT_SNIPPETS: dict[str, str] = {}
+# Earlier versions seeded this example; it expanded inside ordinary sentences.
+OLD_EXAMPLE_SNIPPET = ("my calendar link", "https://cal.example.com/me")
 
 
 def style_for(cfg: dict, bundle_id: str | None) -> str:

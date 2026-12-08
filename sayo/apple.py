@@ -4,6 +4,7 @@ Both live in Swift-only frameworks, so a small helper (packaging/sayo_apple.swif
 work. It is compiled on first use and kept running; requests are JSON lines over a pipe.
 """
 import json
+import select
 import subprocess
 import tempfile
 import threading
@@ -44,11 +45,16 @@ class Helper:
         self.proc = subprocess.Popen([str(BINARY)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, bufsize=1)
 
-    def request(self, **req) -> dict:
+    def request(self, timeout: float = 60, **req) -> dict:
         with self.lock:
             self._start()
             self.proc.stdin.write(json.dumps(req) + "\n")
             self.proc.stdin.flush()
+            ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+            if not ready:
+                # Hung (or a very slow download): kill it so dictation isn't stuck behind it.
+                self.stop()
+                raise AppleError(f"Apple engine didn't answer within {timeout:.0f} s")
             line = self.proc.stdout.readline()
         if not line:
             self.stop()
@@ -65,7 +71,13 @@ class Helper:
 
     # ------------------------------------------------------------------
     def status(self) -> dict:
-        return self.request(op="status")
+        return self.request(op="status", timeout=20)
+
+    def prepare(self, language: str | None):
+        req = {"op": "prepare"}
+        if language:
+            req["locale"] = language
+        self.request(timeout=900, **req)
 
     def transcribe(self, audio: np.ndarray, language: str | None) -> str:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as f:
@@ -77,7 +89,7 @@ class Helper:
             req = {"op": "transcribe", "path": f.name}
             if language:
                 req["locale"] = language
-            return self.request(**req)["text"]
+            return self.request(timeout=60, **req)["text"]
 
     def chat(self, system: str, prompt: str) -> str:
         return self.request(op="chat", system=system, prompt=prompt)["text"]

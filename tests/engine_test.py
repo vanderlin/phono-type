@@ -22,7 +22,8 @@ def synth(text):
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", aiff, "-ar", "16000", "-ac", "1", "-f", "f32le", wav], check=True)
     return np.fromfile(wav, dtype=np.float32)
 
-cfg = config.load()
+from sayo.store import Store
+cfg = Store().build_cfg()
 if os.environ.get("LLM"): cfg["llm_model"] = os.environ["LLM"]
 print("LLM:", cfg["llm_model"])
 e = Engine(cfg)

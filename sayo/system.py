@@ -25,6 +25,18 @@ def frontmost_app() -> tuple[str | None, str | None]:
     return app.localizedName(), app.bundleIdentifier()
 
 
+def frontmost_pid() -> int | None:
+    app = NSWorkspace.sharedWorkspace().frontmostApplication()
+    return app.processIdentifier() if app is not None else None
+
+
+def copy_text(text: str) -> None:
+    """Put text on the clipboard (and leave it there) without pasting."""
+    pb = NSPasteboard.generalPasteboard()
+    pb.clearContents()
+    pb.setString_forType_(text, NSPasteboardTypeString)
+
+
 def accessibility_trusted(prompt: bool = True) -> bool:
     return bool(AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: prompt}))
 
@@ -68,7 +80,7 @@ def paste_text(text: str, restore: bool = True) -> None:
     ours = pb.changeCount()
     _press(KEY_V)
     if restore:
-        time.sleep(0.35)  # let the target app read the pasteboard first
+        time.sleep(0.6)  # let the target app read the pasteboard first (slow apps need longer)
         if pb.changeCount() == ours:
             _restore(pb, saved)
 

@@ -4,6 +4,7 @@ Sayo keeps its models in its own folder (~/Library/Application Support/Sayo/mode
 switching models can delete the old one without touching models other apps keep in the
 shared Hugging Face cache. Once a model is on disk it loads with no network access.
 """
+import re
 import shutil
 import threading
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 from . import config
 
 MODELS_DIR = config.APP_DIR / "models"
+BLOB_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")   # Hugging Face names blobs by hash
 SHARED_CACHE = Path.home() / ".cache" / "huggingface" / "hub"
 
 # kind: "speech" (audio -> text) or "cleanup" (text -> polished text, and Command Mode).
@@ -65,34 +67,41 @@ def downloadable(model_id: str) -> bool:
     return provider(model_id) in LOCAL_PROVIDERS
 
 
-def _repo_dir(repo: str, root: Path = MODELS_DIR) -> Path:
-    return root / ("models--" + repo.replace("/", "--"))
+def _repo_dir(repo: str, root: Path | None = None) -> Path:
+    return (root or MODELS_DIR) / ("models--" + repo.replace("/", "--"))
 
 
 def local_path(repo: str) -> str | None:
     """Folder of a fully downloaded model, or None. Never touches the network.
     Built-in and cloud engines need no files, so they return their id."""
-    from huggingface_hub import snapshot_download
-
     if not downloadable(repo):
         return repo
-    if not _repo_dir(repo).exists():
-        return None
-    try:
-        return snapshot_download(repo, cache_dir=str(MODELS_DIR), local_files_only=True)
-    except Exception:  # noqa: BLE001 - missing, partial, or downloaded without its README
-        pass
-    # Accept a snapshot that has everything needed to run (config + weights, all readable)
-    # even if extras like README.md were never fetched.
     ref = _repo_dir(repo) / "refs" / "main"
-    snap = _repo_dir(repo) / "snapshots" / (ref.read_text().strip() if ref.exists() else "")
-    if not ref.exists() or not (snap / "config.json").exists():
+    if not ref.exists():
         return None
+    snap = _repo_dir(repo) / "snapshots" / ref.read_text().strip()
+    return str(snap) if _complete(snap) else None
+
+
+def _complete(snap: Path) -> bool:
+    """Has everything needed to run: config, weights, every file readable and, for a model
+    split into shards, every shard its index lists. (Extras like README.md don't matter.
+    Hugging Face's own offline lookup accepts half-finished downloads, so check here.)"""
+    if not (snap / "config.json").exists():
+        return False
     files = list(snap.iterdir())
     weights = [f for f in files if f.suffix in (".safetensors", ".npz")]
-    if weights and all(f.exists() for f in files):  # exists() is False for a broken link
-        return str(snap)
-    return None
+    if not weights or not all(f.exists() for f in files):  # exists() is False for a broken link
+        return False
+    for index in snap.glob("*.safetensors.index.json"):
+        import json
+        try:
+            shards = set(json.loads(index.read_text())["weight_map"].values())
+        except (ValueError, KeyError):
+            return False
+        if not all((snap / s).exists() for s in shards):
+            return False
+    return True
 
 
 def _files(repo_dir: Path) -> set[Path]:
@@ -117,7 +126,9 @@ def disk_size(repo: str) -> int:
 
 
 def sweep() -> int:
-    """Delete shared blobs that no model links to any more. Returns bytes freed."""
+    """Delete shared blobs that no model links to any more. Returns bytes freed.
+    Only touches blob files (named by their hash); Hugging Face's own markers, manifests
+    and locks are left alone. Never call it while a download is running."""
     shared = MODELS_DIR / "blobs"
     if not shared.exists():
         return 0
@@ -126,19 +137,22 @@ def sweep() -> int:
         used |= _files(d)
     freed = 0
     for f in shared.rglob("*"):
-        if f.is_file() and f not in used:
+        if f.is_file() and BLOB_NAME.fullmatch(f.name) and f not in used:
             freed += f.stat().st_size
             f.unlink(missing_ok=True)
     return freed
 
 
-def delete(repo: str) -> int:
+def delete(repo: str, sweep_blobs: bool = True) -> int:
     """Remove a model and every file only it used. Returns bytes freed."""
+    if not downloadable(repo):
+        return 0
     d = _repo_dir(repo)
     before = disk_size(repo)
     if d.exists():
         shutil.rmtree(d, ignore_errors=True)
-    sweep()
+    if sweep_blobs:
+        sweep()
     return before
 
 
@@ -210,9 +224,16 @@ class Downloads:
                 d = _repo_dir(repo)
                 while not stop.wait(0.5):
                     if d.exists():
-                        # blobs plus in-progress .incomplete files
-                        info["done"] = sum(f.stat().st_size for f in d.rglob("*")
-                                           if f.is_file() and not f.is_symlink())
+                        # blobs plus in-progress .incomplete files (which get renamed as
+                        # they finish, so a file can vanish mid-count)
+                        total = 0
+                        for f in d.rglob("*"):
+                            try:
+                                if f.is_file() and not f.is_symlink():
+                                    total += f.stat().st_size
+                            except OSError:
+                                pass
+                        info["done"] = total
                     self.progress(repo, info["done"], info["total"])
 
             w = threading.Thread(target=watch, daemon=True)

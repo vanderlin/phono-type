@@ -76,6 +76,9 @@ class Sayo(rumps.App):
         self.loading = False
         self.pending_switch: dict[str, str] = {}   # kind -> model to switch to once downloaded
         self.downloads = models.Downloads(self._dl_progress, self._dl_finished)
+        self.capture_lock = threading.Lock()   # orders mic start/stop for one session
+        self.failed = None                     # (session, audio) of the last dictation that failed
+        self.switch_from: dict[str, str] = {}  # setting -> model we switched away from, until the new one loads
 
         self.status_item = rumps.MenuItem("Starting…")
         self.cleanup_item = rumps.MenuItem("AI Cleanup", callback=self.toggle_cleanup)
@@ -88,6 +91,7 @@ class Sayo(rumps.App):
             None,
             self.cleanup_item,
             self.recent_menu,
+            rumps.MenuItem("Retry Last Dictation", callback=lambda _: self.retry_failed()),
             None,
             rumps.MenuItem(f"Quit {config.APP_NAME}", callback=lambda _: rumps.quit_application(),
                            key="q"),
@@ -153,9 +157,11 @@ class Sayo(rumps.App):
         self.dashboard.show()
 
     def refresh_cfg(self):
+        # Update in place, never emptying it: the worker thread reads this dict.
         new = self.store.build_cfg()
-        self.cfg.clear()
         self.cfg.update(new)
+        for k in [k for k in self.cfg if k not in new]:
+            self.cfg.pop(k, None)
         if self.hotkey:
             self.hotkey.shortcuts = self.cfg["shortcuts"]
             self.hotkey.min_hold = self.cfg["min_hold_seconds"]
@@ -167,7 +173,9 @@ class Sayo(rumps.App):
     def on_start(self, command=False, locked=False):
         name, bundle = system.frontmost_app()
         self.session = {"command": command, "locked": locked, "app": name, "bundle": bundle,
-                        "selection": None, "t0": time.monotonic()}
+                        "pid": system.frontmost_pid(), "selection": None,
+                        "selection_done": threading.Event(), "stopped": False,
+                        "t0": time.monotonic()}
         self._sound("Tink")
         self.engine.last_used = time.monotonic()
         if not self.engine.ready and not self.loading:
@@ -176,14 +184,34 @@ class Sayo(rumps.App):
         threading.Thread(target=self._begin_capture, args=(self.session,), daemon=True).start()
 
     def _begin_capture(self, session):
-        try:
-            self.recorder.start()
-        except Exception as e:  # noqa: BLE001
-            print(f"[sayo] mic error: {e}")
-            on_main(self._flash_error, "Microphone unavailable")
-            return
+        with self.capture_lock:
+            if session["stopped"]:   # released or cancelled before the mic opened
+                session["selection_done"].set()
+                return
+            try:
+                self.recorder.start()
+            except Exception as e:  # noqa: BLE001
+                print(f"[sayo] mic error: {e}")
+                session["selection_done"].set()
+                on_main(self._flash_error, "Microphone unavailable", session)
+                return
         if session["command"]:
+            self._grab_selection(session)
+        else:
+            session["selection_done"].set()
+
+    def _grab_selection(self, session):
+        try:
             session["selection"] = system.selected_text()
+        finally:
+            session["selection_done"].set()
+
+    def _stop_capture(self, session):
+        """Close the mic for this session and return its audio."""
+        with self.capture_lock:
+            if session is not None:
+                session["stopped"] = True
+            return self.recorder.stop()
 
     def on_lock(self):
         if self.session:
@@ -196,27 +224,30 @@ class Sayo(rumps.App):
             self.session["command"] = True
             self.overlay.set_state("command")
             s = self.session
-            threading.Thread(
-                target=lambda: s.__setitem__("selection", system.selected_text()), daemon=True
-            ).start()
+            s["selection_done"].clear()
+            threading.Thread(target=self._grab_selection, args=(s,), daemon=True).start()
 
     def on_stop(self):
         session, self.session = self.session, None
+        if session is not None:
+            session["stopped"] = True
         self._sound("Pop")
         self.overlay.set_state("processing")
 
         def finish():
-            audio = self.recorder.stop()
+            audio = self._stop_capture(session)
             self.jobs.put(("process", session, audio))
 
         threading.Thread(target=finish, daemon=True).start()
 
     def on_cancel(self, quiet=False):
-        self.session = None
+        session, self.session = self.session, None
+        if session is not None:
+            session["stopped"] = True
         if not quiet:
             self._sound("Funk")
         self.overlay.set_state("idle")
-        threading.Thread(target=self.recorder.stop, daemon=True).start()
+        threading.Thread(target=self._stop_capture, args=(session,), daemon=True).start()
 
     # ------------------------------------------------------------- worker
     def _worker(self):
@@ -226,8 +257,9 @@ class Sayo(rumps.App):
                 if job[0] == "load":
                     self._load_job()
                 elif job[0] == "delete":
-                    if job[1] not in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
-                        freed = models.delete(job[1])
+                    if (job[1] not in (self.cfg.get("whisper_model"), self.cfg.get("llm_model"))
+                            and job[1] not in self.downloads.active):
+                        freed = models.delete(job[1], sweep_blobs=not self.downloads.active)
                         print(f"[sayo] deleted {job[1]} ({freed / 1e9:.1f} GB)")
                         on_main(self.dashboard.emit, "models_changed", {})
                 elif job[0] == "cleanup":
@@ -236,8 +268,9 @@ class Sayo(rumps.App):
                     for m in models.CATALOG:
                         if (models.downloadable(m["id"]) and m["id"] not in in_use
                                 and m["id"] not in self.downloads.active and models.disk_size(m["id"])):
-                            freed += models.delete(m["id"])
-                    freed += models.sweep()
+                            freed += models.delete(m["id"], sweep_blobs=False)
+                    if not self.downloads.active:
+                        freed += models.sweep()
                     print(f"[sayo] cleanup freed {freed / 1e9:.1f} GB")
                     on_main(self.dashboard.emit, "models_changed", {"freed": freed})
                 elif job[0] == "unload":
@@ -253,10 +286,15 @@ class Sayo(rumps.App):
                         self._process(job[1], job[2])
                         self.engine.last_used = time.monotonic()
                     else:
-                        on_main(self._back_to_idle)
+                        self._keep_failed(job[1], job[2])
+                        on_main(self._flash_error, self._not_ready_message(), job[1])
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
-                on_main(self._flash_error, f"Error: {e}")
+                if job[0] == "process":
+                    self._keep_failed(job[1], job[2])
+                    on_main(self._flash_error, f"Dictation failed: {e} — Retry Last Dictation is in the menu", job[1])
+                else:
+                    on_main(self._flash_error, f"Error: {e}")
 
     def _load_job(self):
         if self.engine.ready:
@@ -268,13 +306,59 @@ class Sayo(rumps.App):
         try:
             self.engine.load(status=lambda s: on_main(self._set_status, s, "busy"))
             on_main(self._loaded)
+            # A switch worked: now it's safe to delete the model we switched away from.
+            for key, old in list(self.switch_from.items()):
+                new = self.cfg.get(key)
+                if (self.cfg.get("auto_delete_models", True) and old and old != new
+                        and models.downloadable(old) and models.downloadable(new)):
+                    self.jobs.put(("delete", old))
+            self.switch_from.clear()
         except MissingModel as e:
             # First run, or a model was deleted: fetch it, then load.
             for repo in e.repos:
                 self.downloads.start(repo)
             on_main(self._set_status, "Downloading models…", "busy")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.engine.unload()
+            if self.switch_from:
+                # The new model didn't work: go back to the one that did.
+                names = ", ".join(models.BY_ID.get(self.cfg.get(k), {}).get("name", "model")
+                                  for k in self.switch_from)
+                for key, old in self.switch_from.items():
+                    self.store.set_setting(key, old)
+                self.switch_from.clear()
+                self.cfg.update(self.store.build_cfg())
+                on_main(self._set_status, f"Couldn't use {names}: {str(e)[:80]}. Switched back.", "err")
+                on_main(self.dashboard.emit, "models_changed", {})
+                self.jobs.put(("load",))
+            else:
+                on_main(self._set_status, f"Couldn't load models: {str(e)[:100]}", "err")
         finally:
             self.loading = False
+
+    def _keep_failed(self, session, audio):
+        if session is not None and audio is not None and len(audio):
+            self.failed = (session, audio)
+
+    def _not_ready_message(self):
+        if self.downloads.active:
+            done = sum(d["done"] for d in self.downloads.active.values())
+            total = sum(d["total"] for d in self.downloads.active.values()) or 1
+            return f"Still downloading models ({100 * done // total}%). Your dictation is saved: use Retry Last Dictation."
+        return "Models aren't loaded. Your dictation is saved: use Retry Last Dictation."
+
+    def retry_failed(self):
+        if not self.failed:
+            rumps.notification(config.APP_NAME, "", "Nothing to retry.", sound=False)
+            return
+        session, audio = self.failed
+        self.failed = None
+        # Paste into whatever app is in front now: the user chose to retry here.
+        name, bundle = system.frontmost_app()
+        session = {**session, "app": name, "bundle": bundle, "pid": system.frontmost_pid()}
+        self.overlay.set_state("processing")
+        self.jobs.put(("process", session, audio))
 
     def _check_idle(self, _timer):
         mins = self.cfg.get("unload_after_minutes", 15) or 0
@@ -295,8 +379,12 @@ class Sayo(rumps.App):
 
     def _after_download(self, repo, error):
         if error:
-            self._set_status(f"Download failed: {models.BY_ID.get(repo, {}).get('name', repo)}", "err")
+            self._set_status(f"Download failed: {models.BY_ID.get(repo, {}).get('name', repo)} — "
+                             "pick it again in Settings to retry", "err")
             print(f"[sayo] download {repo} failed: {error}")
+            for kind, pending in list(self.pending_switch.items()):
+                if pending == repo:
+                    self.pending_switch.pop(kind)
         else:
             kind = models.BY_ID.get(repo, {}).get("kind")
             if kind and self.pending_switch.get(kind) == repo:
@@ -312,16 +400,12 @@ class Sayo(rumps.App):
         old = self.cfg.get(key)
         if old == repo:
             return
+        # Deleted (if that setting is on, and only local-for-local) once the new one loads.
+        self.switch_from.setdefault(key, old)
         self.store.set_setting(key, repo)
         self.refresh_cfg()
         self.engine.ready = False
         self.jobs.put(("load",))
-        if (self.cfg.get("auto_delete_models", True) and old
-                and models.downloadable(old) and models.downloadable(repo)):
-            # Only when trading one local model for another: switching to a built-in or
-            # cloud engine to try it keeps the local model for switching back.
-            # after the reload has let go of the old files
-            self.jobs.put(("delete", old))
         self.dashboard.emit("models_changed", {})
 
     def _loaded(self):
@@ -334,12 +418,13 @@ class Sayo(rumps.App):
         if session is None:
             return
         if len(audio) > 16000 * 0.5 and not np.any(audio):
-            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo")
+            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo", session)
             return
         if is_silent(audio):
             on_main(self._back_to_idle)
             return
         audio_s = len(audio) / 16000
+        session["selection_done"].wait(1.5)   # Command Mode: the selection is read in parallel
         t0 = time.perf_counter()
         raw = self.engine.transcribe(normalize(audio))
         t1 = time.perf_counter()
@@ -349,7 +434,16 @@ class Sayo(rumps.App):
 
         style = None
         if session["command"]:
-            text = self.engine.command(raw, session.get("selection"), session["app"])
+            try:
+                text = self.engine.command(raw, session.get("selection"), session["app"])
+            except Exception as e:  # noqa: BLE001 - offline, bad key… keep what was said
+                print(f"[sayo] command failed: {e}")
+                self.store.add_dictation(
+                    app_name=session["app"], bundle_id=session["bundle"], mode="command", style=None,
+                    raw=raw, text=raw, audio_s=audio_s, whisper_ms=int((t1 - t0) * 1000), llm_ms=0)
+                on_main(self._rebuild_recent)
+                on_main(self._flash_error, f"Command failed: {str(e)[:80]}. Your words are in History.", session)
+                return
             mode = "command"
         else:
             snippets = self.cfg.get("snippets") or {}
@@ -372,7 +466,14 @@ class Sayo(rumps.App):
               f" | llm {(t2 - t1) * 1000:.0f} ms | {raw!r} -> {text!r}")
 
         if text.strip():
-            system.paste_text(text, restore=self.cfg.get("restore_clipboard", True))
+            if session.get("pid") and system.frontmost_pid() != session["pid"]:
+                # You switched apps while it was working: don't type into the wrong one.
+                system.copy_text(text)
+                on_main(rumps.notification, config.APP_NAME, "",
+                        f"Copied to the clipboard: you switched away from {session['app'] or 'the app'}.",
+                        sound=False)
+            else:
+                system.paste_text(text, restore=self.cfg.get("restore_clipboard", True))
             row = self.store.add_dictation(
                 app_name=session["app"], bundle_id=session["bundle"], mode=mode, style=style,
                 raw=raw, text=text.strip(), audio_s=audio_s,
@@ -389,14 +490,20 @@ class Sayo(rumps.App):
         if self.hotkey is None or self.hotkey.state == IDLE:
             self.overlay.set_state("idle")
 
-    def _flash_error(self, message):
+    def _flash_error(self, message, session=None):
+        """Show an error. session is the dictation it belongs to: an error from an earlier
+        dictation must not cut off one that is recording now."""
         self._sound("Basso")
         print(f"[sayo] {message}")
+        rumps.notification(config.APP_NAME, "", message, sound=False)
+        if self.session is not None and session is not self.session:
+            return
+        if self.session is not None:
+            self.on_cancel(quiet=True)
         if self.hotkey:
             self.hotkey.reset()
         self.session = None
         self.overlay.set_state("error")
-        rumps.notification(config.APP_NAME, "", message, sound=False)
         rumps.Timer(lambda t: (t.stop(), self._back_to_idle()), 1.2).start()
 
     def _sound(self, name):

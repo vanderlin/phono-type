@@ -3,6 +3,7 @@
 // one JSON reply per line on stdout.
 //
 //   {"op":"status"}                                   -> {"ok":true,"speech":true,"llm":"available"}
+//   {"op":"prepare","locale":"en"}                    -> {"ok":true}  (downloads the language once)
 //   {"op":"transcribe","path":"/x.wav","locale":"en"} -> {"ok":true,"text":"..."}
 //   {"op":"chat","system":"...","prompt":"..."}       -> {"ok":true,"text":"..."}
 //
@@ -31,18 +32,26 @@ func llmStatus() -> String {
     }
 }
 
-func transcribe(path: String, locale: String?) async throws -> String {
+func makeTranscriber(_ locale: String?) async throws -> SpeechTranscriber {
     let wanted = locale.map { Locale(identifier: $0) } ?? Locale.current
     guard let loc = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
         throw NSError(domain: "sayo", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "Apple speech doesn't support \(wanted.identifier)"])
     }
-    let transcriber = SpeechTranscriber(locale: loc, transcriptionOptions: [],
-                                        reportingOptions: [], attributeOptions: [])
-    // First use of a language downloads its on-device model.
+    return SpeechTranscriber(locale: loc, transcriptionOptions: [],
+                             reportingOptions: [], attributeOptions: [])
+}
+
+// First use of a language downloads its on-device model; done once at load time.
+func prepare(locale: String?) async throws {
+    let transcriber = try await makeTranscriber(locale)
     if let req = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
         try await req.downloadAndInstall()
     }
+}
+
+func transcribe(path: String, locale: String?) async throws -> String {
+    let transcriber = try await makeTranscriber(locale)
     let analyzer = SpeechAnalyzer(modules: [transcriber])
     let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
     let collect = Task { () -> String in
@@ -80,6 +89,9 @@ struct Main {
                 switch op {
                 case "status":
                     reply(["ok": true, "speech": SpeechTranscriber.isAvailable, "llm": llmStatus()])
+                case "prepare":
+                    try await prepare(locale: req["locale"] as? String)
+                    reply(["ok": true])
                 case "transcribe":
                     let text = try await transcribe(path: req["path"] as? String ?? "",
                                                     locale: req["locale"] as? String)

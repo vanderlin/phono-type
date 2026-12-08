@@ -102,7 +102,8 @@ Turn off **AI cleanup** to type exactly what was heard.
 
 ```bash
 uv run sayo                          # run from a terminal (permissions then go to your terminal app)
-uv run python tests/engine_test.py   # synthesize speech with `say` and run the whole pipeline
+uv run pytest                        # fast tests: cleanup guard, fallback tidy, snippets, model files
+uv run python tests/engine_test.py   # synthesize speech with `say` and run the whole pipeline (needs ffmpeg)
 ```
 
 Logs: `~/Library/Logs/Sayo/sayo.log`.
