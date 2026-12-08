@@ -98,3 +98,10 @@ Logs: `~/Library/Logs/Sayo/sayo.log`.
 | `sayo/store.py` | SQLite history, dictionary, snippets and settings |
 | `sayo/brand.py` | The icon, drawn in code |
 | `packaging/` | App bundle build and native launcher |
+
+### Mac App Store build
+
+`packaging/build_mas.sh` builds a self-contained, sandboxed `Sayo.app` (Python and all
+packages inside the bundle) for the Mac App Store. That edition uses Input Monitoring
+instead of Accessibility and can fall back to copy-only insertion. See
+[docs/app-store.md](docs/app-store.md) for what differs and what's left to do.

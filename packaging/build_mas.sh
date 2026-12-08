@@ -1,0 +1,163 @@
+#!/bin/zsh
+# Builds a self-contained, sandboxed Sayo.app for the Mac App Store.
+#
+#   packaging/build_mas.sh                       # ad-hoc signed, sandboxed: for local testing
+#
+#   BUNDLE_ID=com.example.sayo TEAM_ID=ABCDE12345 \
+#   SIGN_ID="Apple Distribution: Your Name (ABCDE12345)" \
+#   PROFILE=~/Downloads/Sayo_MAS.provisionprofile \
+#   INSTALLER_ID="3rd Party Mac Developer Installer: Your Name (ABCDE12345)" \
+#   packaging/build_mas.sh                       # signed .app + Sayo.pkg for upload
+#
+# Other knobs: VENV (default <project>/.venv), VERSION, BUILD_NUMBER, KEEP_TORCH=1,
+# HARDENED=1 (hardened runtime; not required for the MAS, see docs/app-store.md).
+#
+# Output: packaging/build/mas/Sayo.app (and Sayo.pkg). Nothing is installed or uploaded.
+# The direct-download build is still packaging/build_app.sh.
+set -euo pipefail
+
+NAME="Sayo"
+BUNDLE_ID="${BUNDLE_ID:-local.sayo.dictation.mas}"
+VERSION="${VERSION:-0.2}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
+SIGN_ID="${SIGN_ID:--}"
+TEAM_ID="${TEAM_ID:-}"
+PROFILE="${PROFILE:-}"
+INSTALLER_ID="${INSTALLER_ID:-}"
+HARDENED="${HARDENED:-0}"
+KEEP_TORCH="${KEEP_TORCH:-0}"
+
+PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
+VENV="${VENV:-$PROJECT/.venv}"
+OUT="$PROJECT/packaging/build/mas"
+APP="$OUT/$NAME.app"
+C="$APP/Contents"
+
+[ -x "$VENV/bin/python" ] || (cd "$PROJECT" && uv sync --python 3.12)
+PY="$VENV/bin/python"
+PYHOME=$($PY -c 'import sys; print(sys.base_prefix)')
+PYVER=$($PY -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
+SITE=$($PY -c 'import site; print(site.getsitepackages()[0])')
+[ "$(uname -m)" = arm64 ] || { echo "MLX needs Apple silicon; build on an arm64 Mac."; exit 1; }
+
+echo "==> Layout"
+rm -rf "$APP"
+mkdir -p "$C/MacOS" "$C/Helpers" "$C/Frameworks" "$C/Resources/app"
+PYDST="$C/Resources/python"
+STDLIB="$PYDST/lib/python$PYVER"
+mkdir -p "$STDLIB"
+
+echo "==> Python $PYVER standard library"
+rsync -a --delete \
+  --exclude site-packages --exclude test --exclude tests --exclude idlelib \
+  --exclude tkinter --exclude turtledemo --exclude ensurepip --exclude __pycache__ \
+  --exclude 'config-*' --exclude 'lib-dynload/_tkinter*' \
+  "$PYHOME/lib/python$PYVER/" "$STDLIB/"
+cp "$PYHOME/lib/libpython$PYVER.dylib" "$C/Frameworks/"
+chmod u+w "$C/Frameworks/libpython$PYVER.dylib"
+install_name_tool -id "@rpath/libpython$PYVER.dylib" "$C/Frameworks/libpython$PYVER.dylib"
+
+echo "==> site-packages"
+EXCL=(--exclude __pycache__ --exclude '*.pth' --exclude '_editable_impl_*'
+      --exclude 'pip' --exclude 'pip-*' --exclude 'setuptools' --exclude 'setuptools-*'
+      --exclude '_distutils_hack' --exclude 'sayo-*.dist-info' --exclude '*.dist-info/RECORD'
+      --exclude 'tests' --exclude 'test' --exclude '*.a' --exclude 'include')
+if [ "$KEEP_TORCH" != 1 ]; then
+  # torch (~570 MB) + friends are only probed for by transformers/scipy, not used by Sayo.
+  EXCL+=(--exclude 'torch' --exclude 'torch-*' --exclude 'torchgen' --exclude 'functorch'
+         --exclude 'sympy' --exclude 'sympy-*' --exclude 'networkx' --exclude 'networkx-*'
+         --exclude 'mpmath' --exclude 'mpmath-*')
+fi
+rsync -a --delete "${EXCL[@]}" "$SITE/" "$STDLIB/site-packages/"
+# Data files must not stay writable/executable by accident; Mach-O keeps its +x.
+chmod -R u+w,go-w "$PYDST"
+
+echo "==> App code"
+rsync -a --delete --exclude __pycache__ "$PROJECT/sayo" "$C/Resources/app/"
+
+echo "==> Precompile (unchecked-hash .pyc: valid regardless of file times, never rewritten)"
+"$PY" -I -m compileall -q -j0 --invalidation-mode unchecked-hash "$PYDST/lib" "$C/Resources/app" >/dev/null || true
+
+echo "==> Launchers"
+CFLAGS=(-O2 -arch arm64 -mmacosx-version-min=14.0 -I"$PYHOME/include/python$PYVER"
+        -L"$C/Frameworks" -lpython$PYVER -Wl,-rpath,@executable_path/../Frameworks
+        -DBUNDLED -DBUNDLE_ID="\"$BUNDLE_ID\"")
+clang "${CFLAGS[@]}" -o "$C/MacOS/$NAME" "$PROJECT/packaging/launcher.c"
+clang "${CFLAGS[@]}" -DINTERPRETER_ONLY -o "$C/Helpers/sayo-python" "$PROJECT/packaging/launcher.c"
+
+echo "==> Icon"
+ICONBUILD="$PROJECT/packaging/build"
+mkdir -p "$ICONBUILD"
+if [ ! -f "$ICONBUILD/$NAME.icns" ]; then
+  (cd "$PROJECT" && "$PY" -c "from sayo import brand; brand.render_icon_png('$ICONBUILD/icon_1024.png')")
+  ICONSET="$ICONBUILD/$NAME.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s*2)) $((s*2)) "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$ICONBUILD/$NAME.icns"
+fi
+cp "$ICONBUILD/$NAME.icns" "$C/Resources/$NAME.icns"
+
+echo "==> Info.plist"
+cat > "$C/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>$NAME</string>
+  <key>CFBundleDisplayName</key><string>$NAME</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleExecutable</key><string>$NAME</string>
+  <key>CFBundleIconFile</key><string>$NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSRequiresNativeExecution</key><true/>
+  <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Todd Vanderlin</string>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>NSMicrophoneUsageDescription</key><string>$NAME listens only while you hold your dictation shortcut, and transcribes on this Mac.</string>
+</dict></plist>
+PLIST
+printf 'APPL????' > "$C/PkgInfo"
+
+echo "==> Sign ($SIGN_ID)"
+[ -n "$PROFILE" ] && cp "$PROFILE" "$C/embedded.provisionprofile"
+ENT="$OUT/main.entitlements"
+cp "$PROJECT/packaging/Sayo-MAS.entitlements" "$ENT"
+if [ -n "$TEAM_ID" ]; then
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM_ID.$BUNDLE_ID" "$ENT"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM_ID" "$ENT"
+fi
+OPTS=(--force --sign "$SIGN_ID")
+if [ "$HARDENED" = 1 ]; then
+  OPTS+=(--options runtime)
+  # numba (word timestamps in mlx_whisper) writes then executes machine code.
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.allow-unsigned-executable-memory bool true" "$ENT"
+fi
+[ "$SIGN_ID" != "-" ] && OPTS+=(--timestamp=none)
+
+# Inside-out: every nested Mach-O first (no entitlements), then the helper, then the app.
+find "$C/Resources" "$C/Frameworks" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
+  while IFS= read -r -d '' f; do
+    if file -b "$f" | grep -q 'Mach-O'; then echo "$f"; fi
+  done > "$OUT/macho.txt"
+echo "   $(wc -l < "$OUT/macho.txt" | tr -d ' ') nested Mach-O files"
+tr '\n' '\0' < "$OUT/macho.txt" | xargs -0 -n 50 -P 8 codesign "${OPTS[@]}" >/dev/null 2>&1
+codesign "${OPTS[@]}" --entitlements "$PROJECT/packaging/Sayo-helper.entitlements" "$C/Helpers/sayo-python"
+codesign "${OPTS[@]}" --entitlements "$ENT" "$APP"
+codesign --verify --strict --deep "$APP"
+echo "   signature OK"
+
+if [ -n "$INSTALLER_ID" ]; then
+  echo "==> Package"
+  productbuild --component "$APP" /Applications --sign "$INSTALLER_ID" "$OUT/$NAME.pkg"
+  echo "Built $OUT/$NAME.pkg — upload it with Transporter."
+fi
+du -sh "$APP" | awk '{print "Built '"$APP"' ("$1")"}'

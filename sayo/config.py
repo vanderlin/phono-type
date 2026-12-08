@@ -1,10 +1,24 @@
 """App identity, paths and default settings. Settings themselves live in the database."""
+import os
 from pathlib import Path
 
 APP_NAME = "Sayo"
-BUNDLE_ID = "local.sayo.dictation"
+# The launcher passes the real bundle id; local.sayo.dictation is the direct-download build.
+BUNDLE_ID = os.environ.get("SAYO_BUNDLE_ID") or "local.sayo.dictation"
+
+# Mac App Store edition: sandboxed, no Accessibility API, listen-only hotkey tap.
+# Set by the MAS launcher (SAYO_MAS=1). Inside the sandbox Path.home() is the app's
+# container (~/Library/Containers/<bundle id>/Data), so every path below lands there.
+MAS = os.environ.get("SAYO_MAS") == "1"
 
 APP_DIR = Path.home() / "Library" / "Application Support" / APP_NAME
+LOG_DIR = Path.home() / "Library" / "Logs" / APP_NAME
+# Models: the MAS edition keeps them in its container; the direct build keeps using the
+# shared Hugging Face cache (~/.cache/huggingface) so existing downloads are reused.
+MODELS_DIR = APP_DIR / "models"
+if MAS:
+    os.environ.setdefault("HF_HOME", str(MODELS_DIR))
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 DB_PATH = APP_DIR / "sayo.db"
 LEGACY_DIR = Path.home() / "Library" / "Application Support" / "VTT"
 # Database from when the app was called Utter; copied over on first launch as Sayo.
@@ -22,13 +36,17 @@ DEFAULTS = {
         "hands_free": None,                                             # optional toggle key
     },
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
-    "llm_model": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+    # MAS: a ~2.3 GB default keeps the first download near 4 GB; 30B stays a choice in Settings.
+    "llm_model": ("mlx-community/Qwen3-4B-Instruct-2507-4bit" if MAS
+                  else "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"),
     "language": None,  # None = auto-detect
     "ai_cleanup": True,
     "sounds": True,
     "show_idle_pill": True,
     "add_trailing_space": True,
     "restore_clipboard": True,
+    # Post ⌘V after copying. Off = copy only and tell the user to paste (MAS fallback).
+    "auto_paste": True,
     "min_hold_seconds": 0.25,
     "double_tap_seconds": 0.35,
     "input_device": None,

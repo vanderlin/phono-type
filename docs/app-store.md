@@ -95,15 +95,16 @@ What the MAS needs: everything inside the .app, every Mach-O signed with your
 any helper executable signed with `app-sandbox` + `inherit`, a provisioning profile embedded
 as `Contents/embedded.provisionprofile`, and a `.pkg` signed with "Mac Installer
 Distribution". No code may be downloaded at runtime. The bundle can't be written to, so no
-`.pyc` writes. Hardened runtime isn't required for the MAS but is recommended, and this
-branch enables it.
+`.pyc` writes. The hardened runtime isn't required for the MAS (it is for notarized
+Developer ID builds). It is off by default here because of numba, as explained below.
 
 | Option | Fit for Sayo |
 |---|---|
 | **py2app** | Knows pyobjc well and has shipped MAS apps. It expects a framework Python, but uv installs python-build-standalone, which isn't one. It also needs recipes for mlx's `.metallib`, `tokenizers` and `hf_xet`, and gives no help with sandbox helpers or signing order. |
 | **Briefcase** | Uses its own Python support package and signs everything, and is aimed at notarized Developer ID builds. You'd have to restructure the project (`pyproject` `[tool.briefcase]`, its own app template and launcher). The fork-bomb safeguards would need porting into its stub. |
 | **PyInstaller** | Its onedir `.app` can be signed. But it freezes into an archive with its own bootloader, and multiprocessing needs `freeze_support()`. Its sandbox and MAS story is the weakest of the three. |
-| **Hand-built (chosen)** | Reuses `packaging/launcher.c` and all three safeguards. It copies the uv Python home and the venv's site-packages into `Contents/Resources`, rewrites install names to `@rpath`, and signs inside-out. About 150 lines of shell, and nothing is hidden. |
+| **Hand-built (chosen)** | Reuses `packaging/launcher.c` and all three safeguards. It copies the uv Python home and the venv's site-packages into `Contents/Resources`, rewrites the libpython install name to `@rpath`, precompiles `.pyc` (unchecked-hash, so
+they never need rewriting) and signs inside-out. About 150 lines of shell, and nothing is hidden. |
 
 Layout produced by `packaging/build_mas.sh`:
 
@@ -113,7 +114,7 @@ Sayo.app/Contents/
   Helpers/sayo-python         same launcher in interpreter-only mode (sys.executable for children)
   Frameworks/libpython3.12.dylib
   Resources/python/lib/python3.12/...        stdlib + lib-dynload
-  Resources/python/site-packages/...         mlx, mlx_lm, mlx_whisper, numpy, ...
+  Resources/python/lib/python3.12/site-packages/...   mlx, mlx_lm, mlx_whisper, numpy, ...
   Resources/app/sayo/...                     the app's own code + ui/
   Resources/Sayo.icns
   Info.plist, embedded.provisionprofile (added by you)
@@ -131,16 +132,18 @@ Fork-bomb safeguards in the bundle:
 **Trimming:** about 1.2 GB of site-packages today. `torch` (570 MB) and `sympy` and
 `networkx` (which come with it) are only pulled in by `transformers`/`scipy` when present,
 and Sayo's code path doesn't need them. The script drops them by default (`KEEP_TORCH=1`
-keeps them). **This needs a run of the built app to confirm**; a quick in-process
-simulation was inconclusive because `scipy` probes `sys.modules` for torch. Also drop
-`pip`, `setuptools`, `__pycache__`, tests, and headers.
+keeps them). Verified: the sandboxed bundle transcribes and runs the LLM with torch
+absent (see §8). It also drops `pip`, `setuptools`, tests and headers. Result: 742 MB.
 
 **MLX, Metal and numba in the sandbox:** Metal is available to sandboxed apps; Draw Things
 and other MAS apps run Metal ML. MLX compiles Metal shaders with `newLibraryWithSource`,
-which is GPU code and needs no JIT entitlement. `numba`/`llvmlite` are imported by
-`mlx_whisper.timing` but only JIT-compile CPU code when word timestamps are requested,
-which Sayo never does. So no `allow-jit` / `allow-unsigned-executable-memory` is
-requested. If a test build crashes in llvmlite, add `com.apple.security.cs.allow-jit`.
+which is GPU code and needs no JIT entitlement. **numba does JIT CPU code**:
+`sayo/engine.py` asks Whisper for `word_timestamps=True` (needed by
+`hallucination_silence_threshold`), and `mlx_whisper.timing` compiles that with
+numba/llvmlite. The App Sandbox alone allows that. The hardened runtime does not, unless
+you add `com.apple.security.cs.allow-unsigned-executable-memory`. The hardened runtime
+isn't required for the MAS, so `build_mas.sh` leaves it off by default. `HARDENED=1` turns
+it on and adds that entitlement.
 
 **App Review risks specific to Python:**
 
@@ -242,7 +245,8 @@ anyone can download it from GitHub.
 - `packaging/Sayo-helper.entitlements`: sandbox + inherit, for `Helpers/sayo-python`.
 - `packaging/build_mas.sh`: builds `packaging/build/mas/Sayo.app` as a self-contained
   bundle. Signs it ad-hoc with the sandbox entitlements by default, so it can be tested
-  locally. With `SIGN_ID="Apple Distribution: …"`, `PROFILE=…` and
+  locally. Set `BUNDLE_ID` (default `local.sayo.dictation.mas`, so it never shares a
+  container or permission grants with the direct build) and `TEAM_ID`. With `SIGN_ID="Apple Distribution: …"`, `PROFILE=…` and
   `INSTALLER_ID="3rd Party Mac Developer Installer: …"` it signs for real and produces
   `Sayo.pkg` for upload.
 - `packaging/launcher.c`: a `BUNDLED` build mode that finds Python relative to the
@@ -258,13 +262,40 @@ anyone can download it from GitHub.
   LaunchAgent plist, `NSWorkspace` instead of `open` subprocesses.
 - `packaging/build_app.sh` (the direct build) still works as before.
 
+## 8. Tested locally (ad-hoc signed, sandbox on)
+
+The built bundle was run in its interpreter mode, which runs under the same sandbox and
+container as the app (`HOME` became `~/Library/Containers/local.sayo.dictation.mas/Data`):
+
+| Check | Result |
+|---|---|
+| Sandbox container, paths, `HF_HOME` inside Application Support | ✓ |
+| MLX on the Metal GPU | ✓ |
+| numba JIT (Whisper word timestamps), no hardened runtime | ✓ |
+| `multiprocessing` spawn through `Helpers/sayo-python` (sandbox + inherit) | ✓ child ran, no stray processes |
+| Download from huggingface.co (network.client) | ✓ |
+| Whisper (tiny) + Qwen3 (0.6B) end to end via `sayo.engine`, torch absent | ✓ "Hello world, this is a test of the Dictation app." |
+| **POSIX named semaphores** (`multiprocessing.Lock/Queue`) | ✗ `PermissionError`: the sandbox only allows semaphores named with an app-group prefix. Nothing in Sayo's path needs one today (tqdm catches the error and runs without its lock). If a future dependency does, add an `application-groups` entitlement and a `<TEAM_ID>.<group>` prefix. |
+
+Not tested, because they need the GUI app, real certificates or a clean account: the
+Input Monitoring and microphone prompts, auto-paste and copy-only mode, the login item,
+and the 4 GB first-run download. The permission checks in the test above reported
+"granted" only because a process launched from Terminal inherits Terminal's grants.
+
 ### Still to do before a first submission
 
-- Build with your real certificates and profile, run it, and confirm on a clean user
-  account: the Input Monitoring prompt, the microphone prompt, auto-paste, model download
-  into the container, Metal/MLX working under the sandbox, and no crash from llvmlite.
-- Confirm that dropping torch doesn't break transcription or cleanup in the built app.
-- A model download progress UI with percent, and an `allow_patterns` filter on downloads.
+- Build with your real certificates and profile, open it from Finder on a clean user
+  account, and check: the Input Monitoring prompt, the microphone prompt, auto-paste,
+  copy-only mode, the login item, and model download into the container.
+- A model download progress UI with percent, and an `allow_patterns` filter on the
+  Whisper download (`mlx_lm` already filters).
+- The dashboard still says "Accessibility" for the paste permission; in the MAS edition
+  it should say "Paste permission" and offer an Input Monitoring row.
+- The login item (`SMAppService`) opens the app without `--background`, so it shows the
+  dashboard at login. Detect a login launch, or remember "start hidden" as a setting.
+- Interpreter mode relies on `PYTHONHOME`/`PYTHONPATH` environment variables, so a child
+  started with `-I` or `-E` would fail to find the standard library. Nothing does that
+  today; moving the paths into `PyConfig` in `launcher.c` would remove the risk.
 - The App Store name decision (§5), privacy policy page, and screenshots.
 - Optional: "Import from Sayo (direct download)" using an open panel pointed at
   `~/Library/Application Support/Sayo/sayo.db`, since the sandbox can't read it otherwise.
