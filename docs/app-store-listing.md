@@ -1,7 +1,7 @@
 # Phono Type: App Store listing (draft)
 
 Draft text for App Store Connect › Phono Type (Apple ID 6844702398) › macOS App › 1.0.
-Nothing here has been entered into App Store Connect yet. Character limits are Apple's.
+Entered into App Store Connect on 2026-12-08 except the screenshots (see the end of this file). Character limits are Apple's.
 
 ## App information
 
@@ -86,7 +86,7 @@ The optional cloud engines send the transcript, with the user's own key, straigh
 
 - Data type: **User Content › Other User Content**
 - Used for: **App Functionality**
-- Linked to the user: **No**
+- Linked to the user: **Yes** (entered this way: the transcript goes out under the user's own API account)
 - Used for tracking: **No**
 
 Pick one before submission; the careful answer is the safer one for review. Either way, the in-app line "Audio and text are processed on this Mac. Nothing is sent to any server." (Settings › Privacy, `sayo/ui/index.html`) needs to mention the cloud engines too. That's main's code; I didn't change it.
@@ -107,3 +107,16 @@ Pick one before submission; the careful answer is the safer one for review. Eith
 6. `settings.png`: shortcuts and options
 
 They're the real dashboard (`sayo/ui/index.html` as bundled) rendered with demo data from a seeded database, not hand-drawn. They show the dashboard only. A better first screenshot would show the pill over a real app (Mail or Slack) mid-dictation, with a caption. That needs someone at the keyboard holding fn.
+
+## Status in App Store Connect (2026-12-08)
+
+Saved:
+- 1.0 page: promotional text, description, keywords, support URL (GitHub repo for now), copyright, review notes, "Sign-in required" off, release set to manual.
+- App Information: subtitle, Productivity / Utilities, content rights ("Yes, third-party content with the necessary rights": the downloaded models are openly licensed), age rating 4+.
+- App Privacy: privacy policy URL (GitHub repo for now); Other User Content, App Functionality, linked, no tracking. Saved, **not published**.
+
+Not done:
+- Screenshots: App Store Connect blocks loading local files from scripts; drag the 6 files from `docs/app-store-screenshots/` into the Mac screenshot slot.
+- Review contact (name, phone, email): left for you.
+- Marketing URL: empty until phonotype.outermost.studio is live; then also switch the support and privacy URLs to it.
+- Build: still processing; attach it on the 1.0 page once it's done.
