@@ -21,7 +21,10 @@ class Recorder:
     def start(self) -> None:
         with self._lock:
             if self._stream is not None:
-                return
+                # A stream left open by an earlier session: drop it and its audio.
+                self._stream.stop()
+                self._stream.close()
+                self._stream = None
             self._chunks = []
             info = sd.query_devices(self.device, "input")
             self._sr = int(info["default_samplerate"]) or TARGET_SR

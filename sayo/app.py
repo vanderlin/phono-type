@@ -20,10 +20,10 @@ from AppKit import (
 from Foundation import NSURL
 from PyObjCTools import AppHelper
 
-from . import brand, config, system
+from . import brand, config, keys, models, system
 from .audio import Recorder, is_silent, normalize
 from .dashboard import Dashboard
-from .engine import Engine, apply_snippets
+from .engine import Engine, MissingModel, apply_snippets
 from .hotkey import ALL_MODS, FN, IDLE, Hotkey, label
 from .overlay import Overlay
 from .store import Store
@@ -36,11 +36,8 @@ LANGUAGES = [[None, "Auto-detect"], ["en", "English"], ["es", "Spanish"], ["fr",
              ["sv", "Swedish"], ["pl", "Polish"], ["uk", "Ukrainian"], ["ru", "Russian"],
              ["tr", "Turkish"], ["ar", "Arabic"], ["he", "Hebrew"], ["hi", "Hindi"],
              ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]]
-WHISPER_MODELS = [["mlx-community/whisper-large-v3-turbo", "Whisper large-v3 turbo (recommended)"],
-                  ["mlx-community/whisper-large-v3-mlx", "Whisper large-v3 (slower, slightly more accurate)"],
-                  ["mlx-community/whisper-small.en-mlx", "Whisper small, English only (fastest)"]]
-LLM_MODELS = [["mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "Qwen3 30B (best, ~17 GB memory)"],
-              ["mlx-community/Qwen3-4B-Instruct-2507-4bit", "Qwen3 4B (light, ~2.5 GB memory)"]]
+UNLOAD_CHOICES = [[0, "Never"], [5, "After 5 minutes"], [15, "After 15 minutes"],
+                  [60, "After 1 hour"]]
 # Plain keys that would break normal typing if used as a shortcut on their own.
 UNSAFE_BARE_KEYS = set(range(0, 51)) | {36, 48, 49, 51, 53}
 
@@ -66,7 +63,7 @@ _install_reopen_handler()
 
 class Sayo(rumps.App):
     def __init__(self, background=False):
-        super().__init__(config.APP_NAME, title=None, quit_button=None)
+        super().__init__(config.DISPLAY_NAME, title=None, quit_button=None)
         self.background = background
         self.store = Store()
         self.cfg = self.store.build_cfg()
@@ -78,20 +75,27 @@ class Sayo(rumps.App):
         self.hotkey: Hotkey | None = None
         self.dashboard = Dashboard(self)
         self.status = {"text": "Starting…", "level": "busy"}
+        self.loading = False
+        self.pending_switch: dict[str, str] = {}   # kind -> model to switch to once downloaded
+        self.downloads = models.Downloads(self._dl_progress, self._dl_finished)
+        self.capture_lock = threading.Lock()   # orders mic start/stop for one session
+        self.failed = None                     # (session, audio) of the last dictation that failed
+        self.switch_from: dict[str, str] = {}  # setting -> model we switched away from, until the new one loads
 
         self.status_item = rumps.MenuItem("Starting…")
         self.cleanup_item = rumps.MenuItem("AI Cleanup", callback=self.toggle_cleanup)
         self.cleanup_item.state = int(bool(self.cfg["ai_cleanup"]))
         self.recent_menu = rumps.MenuItem("Recent")
         self.menu = [
-            rumps.MenuItem(f"Open {config.APP_NAME}", callback=lambda _: self.open_dashboard(),
+            rumps.MenuItem(f"Open {config.DISPLAY_NAME}", callback=lambda _: self.open_dashboard(),
                            key=","),
             self.status_item,
             None,
             self.cleanup_item,
             self.recent_menu,
+            rumps.MenuItem("Retry Last Dictation", callback=lambda _: self.retry_failed()),
             None,
-            rumps.MenuItem(f"Quit {config.APP_NAME}", callback=lambda _: rumps.quit_application(),
+            rumps.MenuItem(f"Quit {config.DISPLAY_NAME}", callback=lambda _: rumps.quit_application(),
                            key="q"),
         ]
         self._rebuild_recent()
@@ -111,6 +115,8 @@ class Sayo(rumps.App):
             traceback.print_exc()
         self.overlay = Overlay(self.recorder.levels, self.cfg.get("show_idle_pill", True))
         self._install_hotkey()
+        self._idle_timer = rumps.Timer(self._check_idle, 30)
+        self._idle_timer.start()
         first_run = self.store.stats()["dictations"] < 3
         if not self.background or first_run:
             self.open_dashboard()
@@ -180,9 +186,11 @@ class Sayo(rumps.App):
         self.dashboard.show()
 
     def refresh_cfg(self):
+        # Update in place, never emptying it: the worker thread reads this dict.
         new = self.store.build_cfg()
-        self.cfg.clear()
         self.cfg.update(new)
+        for k in [k for k in self.cfg if k not in new]:
+            self.cfg.pop(k, None)
         if self.hotkey:
             self.hotkey.shortcuts = self.cfg["shortcuts"]
             self.hotkey.min_hold = self.cfg["min_hold_seconds"]
@@ -194,20 +202,45 @@ class Sayo(rumps.App):
     def on_start(self, command=False, locked=False):
         name, bundle = system.frontmost_app()
         self.session = {"command": command, "locked": locked, "app": name, "bundle": bundle,
-                        "selection": None, "t0": time.monotonic()}
+                        "pid": system.frontmost_pid(), "selection": None,
+                        "selection_done": threading.Event(), "stopped": False,
+                        "t0": time.monotonic()}
         self._sound("Tink")
+        self.engine.last_used = time.monotonic()
+        if not self.engine.ready and not self.loading:
+            self.jobs.put(("load",))   # reload while you talk; the dictation waits for it
         self.overlay.set_state("command" if command else ("locked" if locked else "listening"))
         threading.Thread(target=self._begin_capture, args=(self.session,), daemon=True).start()
 
     def _begin_capture(self, session):
-        try:
-            self.recorder.start()
-        except Exception as e:  # noqa: BLE001
-            print(f"[sayo] mic error: {e}")
-            on_main(self._flash_error, "Microphone unavailable")
-            return
+        with self.capture_lock:
+            if session["stopped"]:   # released or cancelled before the mic opened
+                session["selection_done"].set()
+                return
+            try:
+                self.recorder.start()
+            except Exception as e:  # noqa: BLE001
+                print(f"[sayo] mic error: {e}")
+                session["selection_done"].set()
+                on_main(self._flash_error, "Microphone unavailable", session)
+                return
         if session["command"]:
+            self._grab_selection(session)
+        else:
+            session["selection_done"].set()
+
+    def _grab_selection(self, session):
+        try:
             session["selection"] = system.selected_text()
+        finally:
+            session["selection_done"].set()
+
+    def _stop_capture(self, session):
+        """Close the mic for this session and return its audio."""
+        with self.capture_lock:
+            if session is not None:
+                session["stopped"] = True
+            return self.recorder.stop()
 
     def on_lock(self):
         if self.session:
@@ -220,27 +253,30 @@ class Sayo(rumps.App):
             self.session["command"] = True
             self.overlay.set_state("command")
             s = self.session
-            threading.Thread(
-                target=lambda: s.__setitem__("selection", system.selected_text()), daemon=True
-            ).start()
+            s["selection_done"].clear()
+            threading.Thread(target=self._grab_selection, args=(s,), daemon=True).start()
 
     def on_stop(self):
         session, self.session = self.session, None
+        if session is not None:
+            session["stopped"] = True
         self._sound("Pop")
         self.overlay.set_state("processing")
 
         def finish():
-            audio = self.recorder.stop()
+            audio = self._stop_capture(session)
             self.jobs.put(("process", session, audio))
 
         threading.Thread(target=finish, daemon=True).start()
 
     def on_cancel(self, quiet=False):
-        self.session = None
+        session, self.session = self.session, None
+        if session is not None:
+            session["stopped"] = True
         if not quiet:
             self._sound("Funk")
         self.overlay.set_state("idle")
-        threading.Thread(target=self.recorder.stop, daemon=True).start()
+        threading.Thread(target=self._stop_capture, args=(session,), daemon=True).start()
 
     # ------------------------------------------------------------- worker
     def _worker(self):
@@ -248,14 +284,158 @@ class Sayo(rumps.App):
             job = self.jobs.get()
             try:
                 if job[0] == "load":
-                    self.engine.ready = False
-                    self.engine.load(status=lambda s: on_main(self._set_status, s, "busy"))
-                    on_main(self._loaded)
+                    self._load_job()
+                elif job[0] == "delete":
+                    if (job[1] not in (self.cfg.get("whisper_model"), self.cfg.get("llm_model"))
+                            and job[1] not in self.downloads.active):
+                        freed = models.delete(job[1], sweep_blobs=not self.downloads.active)
+                        print(f"[sayo] deleted {job[1]} ({freed / 1e9:.1f} GB)")
+                        on_main(self.dashboard.emit, "models_changed", {})
+                elif job[0] == "cleanup":
+                    in_use = (self.cfg.get("whisper_model"), self.cfg.get("llm_model"))
+                    freed = 0
+                    for m in models.CATALOG:
+                        if (models.downloadable(m["id"]) and m["id"] not in in_use
+                                and m["id"] not in self.downloads.active and models.disk_size(m["id"])):
+                            freed += models.delete(m["id"], sweep_blobs=False)
+                    if not self.downloads.active:
+                        freed += models.sweep()
+                    print(f"[sayo] cleanup freed {freed / 1e9:.1f} GB")
+                    on_main(self.dashboard.emit, "models_changed", {"freed": freed})
+                elif job[0] == "unload":
+                    if self.engine.ready and self.session is None:
+                        self.engine.unload()
+                        print("[sayo] models unloaded to free memory")
+                        on_main(self._set_ready)
+                        on_main(self.dashboard.emit, "models_changed", {})
                 elif job[0] == "process":
-                    self._process(job[1], job[2])
+                    if not self.engine.ready:
+                        self._load_job()
+                    if self.engine.ready:
+                        self._process(job[1], job[2])
+                        self.engine.last_used = time.monotonic()
+                    else:
+                        self._keep_failed(job[1], job[2])
+                        on_main(self._flash_error, self._not_ready_message(), job[1])
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
-                on_main(self._flash_error, f"Error: {e}")
+                if job[0] == "process":
+                    self._keep_failed(job[1], job[2])
+                    on_main(self._flash_error, f"Dictation failed: {e} — Retry Last Dictation is in the menu", job[1])
+                else:
+                    on_main(self._flash_error, f"Error: {e}")
+
+    def _load_job(self):
+        if self.engine.ready:
+            return
+        if not getattr(self, "_adopted", False):
+            models.adopt_shared_cache()
+            self._adopted = True
+        self.loading = True
+        try:
+            self.engine.load(status=lambda s: on_main(self._set_status, s, "busy"))
+            on_main(self._loaded)
+            # A switch worked: now it's safe to delete the model we switched away from.
+            for key, old in list(self.switch_from.items()):
+                new = self.cfg.get(key)
+                if (self.cfg.get("auto_delete_models", True) and old and old != new
+                        and models.downloadable(old) and models.downloadable(new)):
+                    self.jobs.put(("delete", old))
+            self.switch_from.clear()
+        except MissingModel as e:
+            # First run, or a model was deleted: fetch it, then load.
+            for repo in e.repos:
+                self.downloads.start(repo)
+            on_main(self._set_status, "Downloading models…", "busy")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.engine.unload()
+            if self.switch_from:
+                # The new model didn't work: go back to the one that did.
+                names = ", ".join(models.BY_ID.get(self.cfg.get(k), {}).get("name", "model")
+                                  for k in self.switch_from)
+                for key, old in self.switch_from.items():
+                    self.store.set_setting(key, old)
+                self.switch_from.clear()
+                self.cfg.update(self.store.build_cfg())
+                on_main(self._set_status, f"Couldn't use {names}: {str(e)[:80]}. Switched back.", "err")
+                on_main(self.dashboard.emit, "models_changed", {})
+                self.jobs.put(("load",))
+            else:
+                on_main(self._set_status, f"Couldn't load models: {str(e)[:100]}", "err")
+        finally:
+            self.loading = False
+
+    def _keep_failed(self, session, audio):
+        if session is not None and audio is not None and len(audio):
+            self.failed = (session, audio)
+
+    def _not_ready_message(self):
+        if self.downloads.active:
+            done = sum(d["done"] for d in self.downloads.active.values())
+            total = sum(d["total"] for d in self.downloads.active.values()) or 1
+            return f"Still downloading models ({100 * done // total}%). Your dictation is saved: use Retry Last Dictation."
+        return "Models aren't loaded. Your dictation is saved: use Retry Last Dictation."
+
+    def retry_failed(self):
+        if not self.failed:
+            rumps.notification(config.DISPLAY_NAME, "", "Nothing to retry.", sound=False)
+            return
+        session, audio = self.failed
+        self.failed = None
+        # Paste into whatever app is in front now: the user chose to retry here.
+        name, bundle = system.frontmost_app()
+        session = {**session, "app": name, "bundle": bundle, "pid": system.frontmost_pid()}
+        self.overlay.set_state("processing")
+        self.jobs.put(("process", session, audio))
+
+    def _check_idle(self, _timer):
+        mins = self.cfg.get("unload_after_minutes", 15) or 0
+        if (mins and self.engine.ready and not self.loading and self.session is None
+                and time.monotonic() - self.engine.last_used > mins * 60):
+            self.jobs.put(("unload",))
+
+    # ---------------------------------------------------------- model files
+    def _dl_progress(self, repo, done, total):
+        on_main(self.dashboard.emit, "model_progress", {"id": repo, "done": done, "total": total})
+        name = models.BY_ID.get(repo, {}).get("name", repo)
+        pct = int(100 * done / total) if total else 0
+        if not self.engine.ready:
+            on_main(self._set_status, f"Downloading {name}… {pct}%", "busy")
+
+    def _dl_finished(self, repo, error):
+        on_main(self._after_download, repo, error)
+
+    def _after_download(self, repo, error):
+        if error:
+            self._set_status(f"Download failed: {models.BY_ID.get(repo, {}).get('name', repo)} — "
+                             "pick it again in Settings to retry", "err")
+            print(f"[sayo] download {repo} failed: {error}")
+            for kind, pending in list(self.pending_switch.items()):
+                if pending == repo:
+                    self.pending_switch.pop(kind)
+        else:
+            kind = models.BY_ID.get(repo, {}).get("kind")
+            if kind and self.pending_switch.get(kind) == repo:
+                self.pending_switch.pop(kind)
+                self._switch_model(repo)
+            elif not self.engine.ready and not self.downloads.active:
+                self.jobs.put(("load",))
+        self.dashboard.emit("models_changed", {})
+
+    def _switch_model(self, repo):
+        m = models.BY_ID[repo]
+        key = "whisper_model" if m["kind"] == "speech" else "llm_model"
+        old = self.cfg.get(key)
+        if old == repo:
+            return
+        # Deleted (if that setting is on, and only local-for-local) once the new one loads.
+        self.switch_from.setdefault(key, old)
+        self.store.set_setting(key, repo)
+        self.refresh_cfg()
+        self.engine.ready = False
+        self.jobs.put(("load",))
+        self.dashboard.emit("models_changed", {})
 
     def _loaded(self):
         if self.hotkey is not None:
@@ -267,12 +447,13 @@ class Sayo(rumps.App):
         if session is None:
             return
         if len(audio) > 16000 * 0.5 and not np.any(audio):
-            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo")
+            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo", session)
             return
         if is_silent(audio):
             on_main(self._back_to_idle)
             return
         audio_s = len(audio) / 16000
+        session["selection_done"].wait(1.5)   # Command Mode: the selection is read in parallel
         t0 = time.perf_counter()
         raw = self.engine.transcribe(normalize(audio))
         t1 = time.perf_counter()
@@ -282,7 +463,16 @@ class Sayo(rumps.App):
 
         style = None
         if session["command"]:
-            text = self.engine.command(raw, session.get("selection"), session["app"])
+            try:
+                text = self.engine.command(raw, session.get("selection"), session["app"])
+            except Exception as e:  # noqa: BLE001 - offline, bad key… keep what was said
+                print(f"[sayo] command failed: {e}")
+                self.store.add_dictation(
+                    app_name=session["app"], bundle_id=session["bundle"], mode="command", style=None,
+                    raw=raw, text=raw, audio_s=audio_s, whisper_ms=int((t1 - t0) * 1000), llm_ms=0)
+                on_main(self._rebuild_recent)
+                on_main(self._flash_error, f"Command failed: {str(e)[:80]}. Your words are in History.", session)
+                return
             mode = "command"
         else:
             snippets = self.cfg.get("snippets") or {}
@@ -293,6 +483,10 @@ class Sayo(rumps.App):
             else:
                 style = config.style_for(self.cfg, session["bundle"])
                 text = apply_snippets(self.cfg, self.engine.cleanup(raw, style, session["app"]))
+                err = getattr(self.engine, "last_error", None)
+                if err:
+                    self.engine.last_error = None
+                    on_main(self._set_status, f"Cleanup failed, used basic tidy: {err[:90]}", "err")
             mode = "dictation"
             if self.cfg.get("add_trailing_space") and text and text[-1] in ".!?,:;":
                 text += " "
@@ -301,10 +495,17 @@ class Sayo(rumps.App):
               f" | llm {(t2 - t1) * 1000:.0f} ms | {raw!r} -> {text!r}")
 
         if text.strip():
-            pasted = system.paste_text(text, restore=self.cfg.get("restore_clipboard", True),
-                                       auto_paste=self.cfg.get("auto_paste", True))
-            if not pasted:
-                on_main(self._copied_only)
+            if session.get("pid") and system.frontmost_pid() != session["pid"]:
+                # You switched apps while it was working: don't type into the wrong one.
+                system.copy_text(text)
+                on_main(rumps.notification, config.DISPLAY_NAME, "",
+                        f"Copied to the clipboard: you switched away from {session['app'] or 'the app'}.",
+                        sound=False)
+            else:
+                pasted = system.paste_text(text, restore=self.cfg.get("restore_clipboard", True),
+                                           auto_paste=self.cfg.get("auto_paste", True))
+                if not pasted:
+                    on_main(self._copied_only)
             row = self.store.add_dictation(
                 app_name=session["app"], bundle_id=session["bundle"], mode=mode, style=style,
                 raw=raw, text=text.strip(), audio_s=audio_s,
@@ -313,7 +514,7 @@ class Sayo(rumps.App):
         on_main(self._back_to_idle)
 
     def _copied_only(self):
-        rumps.notification(config.APP_NAME, "", "Copied — press ⌘V to paste", sound=False)
+        rumps.notification(config.DISPLAY_NAME, "", "Copied — press ⌘V to paste", sound=False)
 
     def _after_dictation(self, row):
         self._rebuild_recent()
@@ -324,14 +525,20 @@ class Sayo(rumps.App):
         if self.hotkey is None or self.hotkey.state == IDLE:
             self.overlay.set_state("idle")
 
-    def _flash_error(self, message):
+    def _flash_error(self, message, session=None):
+        """Show an error. session is the dictation it belongs to: an error from an earlier
+        dictation must not cut off one that is recording now."""
         self._sound("Basso")
         print(f"[sayo] {message}")
+        rumps.notification(config.DISPLAY_NAME, "", message, sound=False)
+        if self.session is not None and session is not self.session:
+            return
+        if self.session is not None:
+            self.on_cancel(quiet=True)
         if self.hotkey:
             self.hotkey.reset()
         self.session = None
         self.overlay.set_state("error")
-        rumps.notification(config.APP_NAME, "", message, sound=False)
         rumps.Timer(lambda t: (t.stop(), self._back_to_idle()), 1.2).start()
 
     def _sound(self, name):
@@ -442,8 +649,9 @@ class Sayo(rumps.App):
         except Exception:  # noqa: BLE001
             mics = []
         values = {k: self.cfg.get(k) for k in (
-            "ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard", "auto_paste",
-            "input_device", "language", "whisper_model", "llm_model")}
+            "ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard",
+            "input_device", "language", "unload_after_minutes", "auto_delete_models",
+            "openai_model", "auto_paste")}
         values["launch_at_login"] = launch_at_login_enabled()
         add = lambda opts, cur: opts if any(o[0] == cur for o in opts) else opts + [[cur, cur]]  # noqa: E731
         return {
@@ -451,8 +659,7 @@ class Sayo(rumps.App):
             "shortcuts": {k: ({"label": label(v)} if v else None) for k, v in self.cfg["shortcuts"].items()},
             "mics": mics,
             "languages": LANGUAGES,
-            "whisper_models": add(WHISPER_MODELS, self.cfg["whisper_model"]),
-            "llm_models": add(LLM_MODELS, self.cfg["llm_model"]),
+            "unload_choices": UNLOAD_CHOICES,
             "accessibility": system.accessibility_trusted(prompt=False),
             "db_path": str(config.DB_PATH),
             "edition": "mas" if config.MAS else "direct",
@@ -470,8 +677,64 @@ class Sayo(rumps.App):
             self._back_to_idle()
         elif key == "input_device":
             self.recorder.device = value
+        elif key == "openai_model":
+            self.engine._clients.pop("openai", None)
         elif key in ("whisper_model", "llm_model") and value != old:
+            self.engine.ready = False
             self.jobs.put(("load",))
+
+    # models
+    def api_models(self):
+        in_use = {self.cfg.get("whisper_model"), self.cfg.get("llm_model")}
+        out = []
+        for m in models.CATALOG:
+            dl = self.downloads.active.get(m["id"])
+            size = models.disk_size(m["id"])
+            local = models.downloadable(m["id"])
+            out.append({**m, "installed": (bool(size) and models.local_path(m["id"]) is not None) if local else True,
+                        "local": local,
+                        "needs_key": m["provider"] in models.CLOUD_PROVIDERS and not keys.get(m["provider"])
+                        and not (m["provider"] == "claude" and os.environ.get("ANTHROPIC_API_KEY")),
+                        "disk_bytes": size, "in_use": m["id"] in in_use,
+                        "pending": m["id"] in self.pending_switch.values(),
+                        "downloading": {"done": dl["done"], "total": dl["total"]} if dl else None})
+        total = sum(m["disk_bytes"] for m in out)
+        unused = sum(m["disk_bytes"] for m in out if not m["in_use"] and not m["downloading"])
+        return {"models": out, "total_bytes": total, "folder": str(models.MODELS_DIR),
+                "loaded": self.engine.ready, "unused_bytes": unused, "openai_model": self.cfg.get("openai_model"),
+                "keys": {p: keys.masked(p) for p in keys.PROVIDERS}}
+
+    def api_set_key(self, provider, key):
+        keys.set(provider, key)
+        self.engine._clients.pop(provider, None)
+        self.dashboard.emit("models_changed", {})
+
+    def api_use_model(self, id):
+        if id not in models.BY_ID:
+            raise ValueError("unknown model")
+        if models.local_path(id):
+            self._switch_model(id)
+        else:
+            self.pending_switch[models.BY_ID[id]["kind"]] = id
+            self.downloads.start(id)
+        self.dashboard.emit("models_changed", {})
+
+    def api_delete_model(self, id):
+        if not models.downloadable(id):
+            raise ValueError("Nothing to delete: this engine has no files on disk.")
+        if id in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
+            raise ValueError("That model is in use. Switch to another one first.")
+        self.jobs.put(("delete", id))
+
+    def api_cleanup_models(self):
+        self.jobs.put(("cleanup",))
+
+    def api_free_memory(self):
+        self.jobs.put(("unload",))
+
+    def api_reveal_models(self):
+        models.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        NSWorkspace.sharedWorkspace().openURL_(NSURL.fileURLWithPath_(str(models.MODELS_DIR)))
 
     def api_record_shortcut(self, name):
         if not self.hotkey:

@@ -66,6 +66,9 @@ class Store:
             self.db.executescript(SCHEMA)
         if fresh:
             self._seed()
+        trigger, expansion = config.OLD_EXAMPLE_SNIPPET
+        if any(r["trigger"] == trigger and r["expansion"] == expansion for r in self.snippets()):
+            self.delete_snippet(trigger)
 
     # ------------------------------------------------------------- helpers
     def _q(self, sql, args=()):

@@ -2,7 +2,7 @@
 
 Local voice dictation for macOS. Hold a key, talk, let go, and polished text appears wherever your cursor is, in any app.
 
-Everything runs on your Mac (Apple Silicon, MLX). No audio or text leaves the machine, and there is no account, subscription or network service.
+By default everything runs on your Mac (Apple Silicon, MLX): no audio or text leaves the machine, and there is no account or subscription. If you want, you can switch the cleanup step to Apple Intelligence (also on-device) or to a cloud model (Claude or OpenAI, with your own API key).
 
 ## How it works
 
@@ -18,8 +18,8 @@ All shortcuts can be changed in the dashboard (Settings › Shortcuts): click a 
 
 The pipeline:
 
-1. **Whisper large-v3-turbo** (MLX) for speech to text. It supports 100+ languages and detects the language automatically. Quiet speech is boosted, and silence is dropped so Whisper doesn't make up text.
-2. **Qwen3 instruct** (MLX) for cleanup. It removes ums and stutters, keeps only your corrected version ("Tuesday, no, Wednesday"), turns spoken "new paragraph" or "comma" into formatting, makes lists and fixes punctuation. It never answers or rewrites what you said; a check falls back to the raw transcript if it tries.
+1. **Speech to text**: Whisper large-v3-turbo (MLX) by default. It supports 100+ languages and detects the language automatically. Quiet speech is boosted, and silence is dropped so Whisper doesn't make up text. Parakeet and Apple's on-device recognizer are alternatives.
+2. **Cleanup**: Qwen3.5 4B (MLX) by default. It removes ums and stutters, keeps only your corrected version ("Tuesday, no, Wednesday"), turns spoken "new paragraph" or "comma" into formatting, makes lists and fixes punctuation. It never answers or rewrites what you said; a check falls back to the raw transcript if it tries.
 3. **Writing style depends on the app** you're in: casual in Slack and Messages, formal in Mail, exact technical terms in code editors and terminals.
 4. **Dictionary and replacements** spell names and jargon the way you want.
 5. **Snippets**: say "my calendar link" and the full text is inserted.
@@ -52,7 +52,7 @@ uv sync --python 3.12
 open ~/Applications/Sayo.app
 ```
 
-The first launch downloads the models, about 19 GB, into `~/.cache/huggingface`.
+The first launch downloads the default models, about 5 GB, into `~/Library/Application Support/Sayo/models`.
 
 Then grant **Sayo** two permissions in System Settings › Privacy & Security:
 
@@ -67,21 +67,43 @@ To start Sayo at login, turn on **Launch at login** in Settings.
 
 The app bundle runs Python from this folder's `.venv`, so keep the folder where it is after building.
 
-## Models
+## Engines
 
-| Setting | Default | Notes |
+Pick them in Settings › Models. Local models download when you choose them; switching between two local models deletes the old one (turn off **Delete old models** to keep both).
+
+**Speech**
+
+| Engine | Runs | Notes |
 |---|---|---|
-| Speech | `mlx-community/whisper-large-v3-turbo` | about 1.6 GB, about 0.3 s per dictation |
-| Cleanup | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | best quality, about 17 GB RAM, 0.2–0.9 s |
-| Cleanup (light) | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | about 2.5 GB, for Macs with less memory; rewords a little more |
+| Whisper large-v3 turbo (default) | This Mac, about 2 GB memory | 99 languages, uses your dictionary |
+| Whisper small (English), Whisper large-v3 | This Mac | smaller and faster, or slower and slightly more accurate |
+| Parakeet v3 | This Mac, about 2 GB memory | very fast; 25 European languages; ignores the dictionary |
+| Apple on-device | Built into macOS | no download; first use of a language fetches Apple's model |
 
-Turn off **AI cleanup** to type exactly what Whisper heard.
+**Cleanup and Command Mode**
+
+| Engine | Runs | Notes |
+|---|---|---|
+| Qwen3.5 4B (default) | This Mac, about 4 GB memory | best of the light local models in our tests |
+| Qwen3 4B, Gemma 4 E4B, Qwen3 8B, Qwen3 30B | This Mac | from lighter to best quality (30B holds about 18 GB) |
+| Apple Intelligence | Built into macOS | needs Apple Intelligence turned on |
+| Claude Haiku / Sonnet / Opus 5.5 | Anthropic's API | needs an Anthropic API key |
+| OpenAI | OpenAI's API | needs an OpenAI API key; you choose the model (default `gpt-5-mini`) |
+
+Cloud engines receive only the transcript, never audio. API keys are stored in the macOS Keychain, and API usage is billed to your API account, separately from a Claude or ChatGPT subscription. If a cloud call fails (offline, bad key), Sayo still types a basic tidy of the transcript.
+
+Apple's engines run through a small Swift helper (`packaging/sayo_apple.swift`) that Sayo compiles on first use.
+
+**Free memory when idle** (Settings › Memory) unloads local models after a few minutes without dictation.
+
+Turn off **AI cleanup** to type exactly what was heard.
 
 ## Development
 
 ```bash
 uv run sayo                          # run from a terminal (permissions then go to your terminal app)
-uv run python tests/engine_test.py   # synthesize speech with `say` and run the whole pipeline
+uv run pytest                        # fast tests: cleanup guard, fallback tidy, snippets, model files
+uv run python tests/engine_test.py   # synthesize speech with `say` and run the whole pipeline (needs ffmpeg)
 ```
 
 Logs: `~/Library/Logs/Sayo/sayo.log`.
@@ -89,7 +111,10 @@ Logs: `~/Library/Logs/Sayo/sayo.log`.
 | File | What it does |
 |---|---|
 | `sayo/app.py` | Menu bar app, dictation flow, dashboard API |
-| `sayo/engine.py` | Whisper and the cleanup / command model |
+| `sayo/engine.py` | Speech and cleanup engines (local, Apple, cloud) |
+| `sayo/models.py` | Model catalog, downloads and deletion |
+| `sayo/apple.py`, `packaging/sayo_apple.swift` | Apple speech and Apple Intelligence helper |
+| `sayo/keys.py` | API keys in the Keychain |
 | `sayo/hotkey.py` | Global shortcuts (Quartz event tap) |
 | `sayo/audio.py` | Microphone capture |
 | `sayo/system.py` | Frontmost app, selected text, pasting |

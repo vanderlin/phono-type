@@ -2,7 +2,9 @@
 import os
 from pathlib import Path
 
-APP_NAME = "Sayo"
+APP_NAME = "Sayo"  # folder names (Application Support, Logs) and the Keychain service
+# The name people see: menus, window titles, notifications. The App Store build is "Phono Type".
+DISPLAY_NAME = os.environ.get("SAYO_DISPLAY_NAME") or APP_NAME
 # The launcher passes the real bundle id; local.sayo.dictation is the direct-download build.
 BUNDLE_ID = os.environ.get("SAYO_BUNDLE_ID") or "local.sayo.dictation"
 
@@ -36,9 +38,7 @@ DEFAULTS = {
         "hands_free": None,                                             # optional toggle key
     },
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
-    # MAS: a ~2.3 GB default keeps the first download near 4 GB; 30B stays a choice in Settings.
-    "llm_model": ("mlx-community/Qwen3-4B-Instruct-2507-4bit" if MAS
-                  else "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"),
+    "llm_model": "mlx-community/Qwen3.5-4B-MLX-4bit",  # light; 30B is an option in Settings
     "language": None,  # None = auto-detect
     "ai_cleanup": True,
     "sounds": True,
@@ -50,6 +50,9 @@ DEFAULTS = {
     "min_hold_seconds": 0.25,
     "double_tap_seconds": 0.35,
     "input_device": None,
+    "unload_after_minutes": 5,    # free model memory after this long unused; 0 = never
+    "auto_delete_models": True,   # delete the previous model when switching
+    "openai_model": "gpt-5-mini",  # used when the cleanup engine is OpenAI
     "typing_wpm": 40,  # baseline for "time saved"
     "styles": {
         "casual": [
@@ -79,7 +82,9 @@ DEFAULTS = {
     },
 }
 
-DEFAULT_SNIPPETS = {"my calendar link": "https://cal.example.com/me"}
+DEFAULT_SNIPPETS: dict[str, str] = {}
+# Earlier versions seeded this example; it expanded inside ordinary sentences.
+OLD_EXAMPLE_SNIPPET = ("my calendar link", "https://cal.example.com/me")
 
 
 def style_for(cfg: dict, bundle_id: str | None) -> str:

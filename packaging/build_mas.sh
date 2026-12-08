@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds a self-contained, sandboxed Sayo.app for the Mac App Store.
+# Builds a self-contained, sandboxed app for the Mac App Store, shown as "Phono Type".
 #
 #   packaging/build_mas.sh                       # ad-hoc signed, sandboxed: for local testing
 #
@@ -12,11 +12,13 @@
 # Other knobs: VENV (default <project>/.venv), VERSION, BUILD_NUMBER, KEEP_TORCH=1,
 # HARDENED=1 (hardened runtime; not required for the MAS, see docs/app-store.md).
 #
-# Output: packaging/build/mas/Sayo.app (and Sayo.pkg). Nothing is installed or uploaded.
+# Output: packaging/build/mas/Phono Type.app (and .pkg). Nothing is installed or uploaded
+# unless UPLOAD=1 (see the end of this file).
 # The direct-download build is still packaging/build_app.sh.
 set -euo pipefail
 
-NAME="Sayo"
+NAME="${DISPLAY_NAME:-Phono Type}"   # bundle, menu and store name; the code stays "sayo"
+EXE="PhonoType"
 BUNDLE_ID="${BUNDLE_ID:-local.sayo.dictation.mas}"
 VERSION="${VERSION:-0.2}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
@@ -74,6 +76,8 @@ chmod -R u+w,go-w "$PYDST"
 
 echo "==> App code"
 rsync -a --delete --exclude __pycache__ "$PROJECT/sayo" "$C/Resources/app/"
+# The dashboard's visible name (the Python side gets SAYO_DISPLAY_NAME from the launcher).
+sed -i '' "s/Sayo/$NAME/g" "$C/Resources/app/sayo/ui/index.html"
 
 echo "==> Precompile (unchecked-hash .pyc: valid regardless of file times, never rewritten)"
 "$PY" -I -m compileall -q -j0 --invalidation-mode unchecked-hash "$PYDST/lib" "$C/Resources/app" >/dev/null || true
@@ -81,23 +85,29 @@ echo "==> Precompile (unchecked-hash .pyc: valid regardless of file times, never
 echo "==> Launchers"
 CFLAGS=(-O2 -arch arm64 -mmacosx-version-min=14.0 -I"$PYHOME/include/python$PYVER"
         -L"$C/Frameworks" -lpython$PYVER -Wl,-rpath,@executable_path/../Frameworks
-        -DBUNDLED -DBUNDLE_ID="\"$BUNDLE_ID\"")
-clang "${CFLAGS[@]}" -o "$C/MacOS/$NAME" "$PROJECT/packaging/launcher.c"
+        -DBUNDLED -DBUNDLE_ID="\"$BUNDLE_ID\"" -DDISPLAY_NAME="\"$NAME\"")
+clang "${CFLAGS[@]}" -o "$C/MacOS/$EXE" "$PROJECT/packaging/launcher.c"
 clang "${CFLAGS[@]}" -DINTERPRETER_ONLY -o "$C/Helpers/sayo-python" "$PROJECT/packaging/launcher.c"
+
+echo "==> Apple speech / Intelligence helper (precompiled; App Review forbids compiling at runtime)"
+# Needs macOS 26 (SpeechAnalyzer, Foundation Models). On older systems it won't start and
+# the app reports the Apple engines as unavailable; everything else works.
+xcrun swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
+  "$PROJECT/packaging/sayo_apple.swift" -o "$C/Helpers/sayo-apple"
 
 echo "==> Icon"
 ICONBUILD="$PROJECT/packaging/build"
 mkdir -p "$ICONBUILD"
-if [ ! -f "$ICONBUILD/$NAME.icns" ]; then
+if [ ! -f "$ICONBUILD/Sayo.icns" ]; then
   (cd "$PROJECT" && "$PY" -c "from sayo import brand; brand.render_icon_png('$ICONBUILD/icon_1024.png')")
-  ICONSET="$ICONBUILD/$NAME.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+  ICONSET="$ICONBUILD/Sayo.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
     sips -z $((s*2)) $((s*2)) "$ICONBUILD/icon_1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
   done
-  iconutil -c icns "$ICONSET" -o "$ICONBUILD/$NAME.icns"
+  iconutil -c icns "$ICONSET" -o "$ICONBUILD/Sayo.icns"
 fi
-cp "$ICONBUILD/$NAME.icns" "$C/Resources/$NAME.icns"
+cp "$ICONBUILD/Sayo.icns" "$C/Resources/AppIcon.icns"
 
 echo "==> Info.plist"
 cat > "$C/Info.plist" <<PLIST
@@ -107,8 +117,8 @@ cat > "$C/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key><string>$NAME</string>
-  <key>CFBundleIconFile</key><string>$NAME</string>
+  <key>CFBundleExecutable</key><string>$EXE</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
@@ -122,7 +132,8 @@ cat > "$C/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Todd Vanderlin</string>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
-  <key>NSMicrophoneUsageDescription</key><string>$NAME listens only while you hold your dictation shortcut, and transcribes on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>$NAME listens only while you hold your dictation shortcut.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>$NAME can use Apple's on-device speech recognition if you choose it in Settings.</string>
 </dict></plist>
 PLIST
 printf 'APPL????' > "$C/PkgInfo"
@@ -151,6 +162,7 @@ find "$C/Resources" "$C/Frameworks" -type f \( -name '*.so' -o -name '*.dylib' -
 echo "   $(wc -l < "$OUT/macho.txt" | tr -d ' ') nested Mach-O files"
 tr '\n' '\0' < "$OUT/macho.txt" | xargs -0 -n 50 -P 8 codesign "${OPTS[@]}" >/dev/null 2>&1
 codesign "${OPTS[@]}" --entitlements "$PROJECT/packaging/Sayo-helper.entitlements" "$C/Helpers/sayo-python"
+codesign "${OPTS[@]}" --entitlements "$PROJECT/packaging/Sayo-helper.entitlements" "$C/Helpers/sayo-apple"
 codesign "${OPTS[@]}" --entitlements "$ENT" "$APP"
 codesign --verify --strict --deep "$APP"
 echo "   signature OK"

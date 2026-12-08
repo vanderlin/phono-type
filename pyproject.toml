@@ -14,6 +14,10 @@ dependencies = [
   "pyobjc-framework-ApplicationServices",
   "pyobjc-framework-webkit>=13.1",
   "pyobjc-framework-servicemanagement>=13.1",
+  "anthropic>=2.18.0",
+  "openai>=3.66.0",
+  "parakeet-mlx>=0.8.0",
+  "keyring>=25.7.0",
 ]
 
 [project.scripts]
@@ -22,3 +26,8 @@ sayo = "sayo.app:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

@@ -79,10 +79,11 @@ int main(int argc, char **argv) {
     strcpy(bundle, real);
     for (int i = 0; i < 3; i++) { char *s = strrchr(bundle, '/'); if (s) *s = 0; }
 
-    char home[PATH_MAX], app[PATH_MAX], helper[PATH_MAX];
+    char home[PATH_MAX], app[PATH_MAX], helper[PATH_MAX], apple[PATH_MAX];
     snprintf(home, sizeof home, "%s/Contents/Resources/python", bundle);
     snprintf(app, sizeof app, "%s/Contents/Resources/app", bundle);
     snprintf(helper, sizeof helper, "%s/Contents/Helpers/sayo-python", bundle);
+    snprintf(apple, sizeof apple, "%s/Contents/Helpers/sayo-apple", bundle);
 
     setenv("PYTHONHOME", home, 1);   /* site-packages is home/lib/python3.x/site-packages */
     setenv("PYTHONPATH", app, 1);
@@ -100,8 +101,12 @@ int main(int argc, char **argv) {
         setenv("HF_HOME", models, 0);
     }
     setenv("HF_HUB_DISABLE_TELEMETRY", "1", 1);
+    setenv("SAYO_APPLE_HELPER", apple, 1);  /* precompiled: the sandbox can't run swiftc */
 #ifdef BUNDLE_ID
     setenv("SAYO_BUNDLE_ID", BUNDLE_ID, 1);
+#endif
+#ifdef DISPLAY_NAME
+    setenv("SAYO_DISPLAY_NAME", DISPLAY_NAME, 1);
 #endif
 
 #ifdef INTERPRETER_ONLY

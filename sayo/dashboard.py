@@ -59,7 +59,7 @@ def install_main_menu():
         top.setSubmenu_(menu)
         bar.addItem_(top)
 
-    n = config.APP_NAME
+    n = config.DISPLAY_NAME
     submenu(n, [(f"Hide {n}", "hide:", "h"), (None, None, None), (f"Quit {n}", "terminate:", "q")])
     submenu("Edit", [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), (None, None, None),
                      ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
@@ -81,7 +81,7 @@ class Dashboard:
                  | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView)
         w = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             NSMakeRect(0, 0, 1040, 700), style, NSBackingStoreBuffered, False)
-        w.setTitle_(config.APP_NAME)
+        w.setTitle_(config.DISPLAY_NAME)
         w.setTitlebarAppearsTransparent_(True)
         w.setTitleVisibility_(NSWindowTitleHidden)
         w.setMinSize_((820, 560))
