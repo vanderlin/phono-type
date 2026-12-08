@@ -189,6 +189,14 @@ in the bundle. That's worth doing after the first approval, not before.
 
 ## 5. Name
 
+**Decided (2026-12-08): the App Store name is "Sayo Text".** The in-app name stays
+"Sayo". The subtitle (30 characters, optional) is still open; candidates are
+"Speak, it types" and "Private dictation". The App Store Connect record has **not** been
+created yet; the work is on hold until you lift it. App Store Connect only confirms the
+name is free when the record is created.
+
+Background:
+
 "Sayo" is already used by two voice apps on the App Store, and the obvious sayo domains
 are taken. App Store Connect refuses a name already in use, and a similar name in the same
 category invites a trademark complaint and confuses search. The name and subtitle are
@@ -326,3 +334,27 @@ UPLOAD=1 packaging/build_mas.sh
 Raise `BUILD_NUMBER` for every upload. `DESTINATION=export` runs the same flow without
 uploading. That flow was verified locally: Xcode re-signs and re-packages the archive and
 keeps the helper's sandbox + inherit entitlements.
+
+## 10. Before the first upload: merge main and recheck in the sandbox
+
+Main has moved on since this branch: multiple engines (Parakeet, Apple SpeechAnalyzer and
+Foundation Models through a Swift helper, Claude/OpenAI with keys in the Keychain), a
+model manager (`sayo/models.py`, models in Application Support), and a Clean up button.
+Merge main into this branch and recheck it under the sandbox. Points likely to matter
+for the App Store edition:
+
+- **Swift helper compiled at runtime.** This can't ship in the MAS build. Guideline 2.5.2
+  forbids downloading or compiling code at runtime, the sandbox can't run `swiftc`, and
+  users won't have the developer tools. Compile the helper at build time, put it in
+  `Contents/Helpers`, and sign it with `Sayo-helper.entitlements` (sandbox + inherit).
+  Alternatively, call SpeechAnalyzer and Foundation Models from the app's process.
+- **Cloud engines (Claude/OpenAI).** These need `network.client`, which is already granted.
+  But the privacy label becomes "data sent to a third party when you choose a cloud
+  engine", the review notes must explain it, and the "everything stays on this Mac" text
+  needs a qualifier. Keychain items work in the sandbox; the access group comes from the
+  profile (`54HZN6M8HM.*`).
+- **Model manager.** Models live in Application Support, which is already inside the
+  container under the sandbox. Check that nothing still reads `~/.cache/huggingface` or
+  absolute paths, and that downloads fetch weights only.
+- **Parakeet.** Check its runtime: no torch (the bundle drops it), and no JIT or
+  multiprocessing semaphores (§8).
