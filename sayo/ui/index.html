@@ -70,6 +70,9 @@ h2 { font-size: 14px; margin: 0 0 12px; letter-spacing: -.005em; }
 .section { margin-top: 22px; }
 .muted { color: var(--ink-3); }
 .mgroup { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 18px 0 2px; font-weight: 600; }
+.mkind { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; padding: 2px 6px; border-radius: 4px; background: var(--chip); color: var(--ink-3); margin-left: 6px; vertical-align: 2px; }
+.mkind.cloud { background: var(--accent-soft); color: var(--accent); }
+.keyrow input { width: 220px; }
 .mtag { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--ink); }
 .mprog { width: 120px; height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
 .mprog div { height: 100%; background: var(--ink); transition: width .4s; }
@@ -138,7 +141,7 @@ button.ghost:hover { background: var(--chip); color: var(--ink); }
 button.danger { color: var(--danger); }
 button.armed { background: var(--danger); color: #fff; }
 button.recording { background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-input[type=text], input[type=search], textarea, select {
+input[type=text], input[type=search], input[type=password], textarea, select {
   background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px;
   outline: none; width: 100%;
 }
@@ -307,11 +310,18 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
     </div>
     <div class="card section">
       <h2>Models</h2>
-      <p class="note" style="margin-top:0">Everything runs on this Mac. Pick a model to download it; it switches over when it's ready.</p>
+      <p class="note" style="margin-top:0">Local models run on this Mac: pick one to download it, and Sayo switches over when it's ready. Apple engines are built into macOS. Cloud engines send the transcript (never the audio) to that company and bill your API account.</p>
       <h3 class="mgroup">Speech recognition</h3>
       <div id="speechModels"></div>
       <h3 class="mgroup">Cleanup &amp; Command Mode</h3>
       <div id="cleanupModels"></div>
+      <h3 class="mgroup">Cloud accounts</h3>
+      <div class="setting keyrow"><div class="what"><b>Anthropic API key</b><span id="keyClaude">For the Claude engines. Get one at console.anthropic.com › API keys; it is billed separately from a Claude subscription. Stored in your Keychain.</span></div>
+        <div class="ctl"><input type="password" id="keyClaudeIn" placeholder="sk-ant-…" autocomplete="off"><button data-savekey="claude">Save</button></div></div>
+      <div class="setting keyrow"><div class="what"><b>OpenAI API key</b><span id="keyOpenai">For the OpenAI engine. Get one at platform.openai.com › API keys; it is billed separately from ChatGPT. Stored in your Keychain.</span></div>
+        <div class="ctl"><input type="password" id="keyOpenaiIn" placeholder="sk-…" autocomplete="off"><button data-savekey="openai">Save</button></div></div>
+      <div class="setting keyrow"><div class="what"><b>OpenAI model</b><span>Any chat model your account can use, for example gpt-5-mini or gpt-5.</span></div>
+        <div class="ctl"><input type="text" id="openaiModel" spellcheck="false"></div></div>
       <div class="setting"><div class="what"><b>Delete old models</b><span>When you switch, remove the one you stopped using.</span></div>
         <label class="switch"><input type="checkbox" id="autoDelete"><span></span></label></div>
       <div class="setting"><div class="what"><b>On disk</b><span id="modelsDisk"></span></div>
@@ -635,16 +645,26 @@ async function loadModels() {
     if (m.downloading) {
       const pct = m.downloading.total ? Math.min(100, Math.round(100 * m.downloading.done / m.downloading.total)) : 0;
       ctl = `<div class="mprog"><div style="width:${pct}%"></div></div><span class="muted" data-pct="${esc(m.id)}">${pct}%</span>`;
-    } else if (m.in_use) ctl = `<span class="mtag">In use</span>`;
+    } else if (m.in_use) ctl = (m.needs_key ? `<span class="muted">Add a key below</span>` : '') + `<span class="mtag">In use</span>`;
+    else if (m.needs_key) ctl = `<span class="muted">Add a key below</span><button data-use="${esc(m.id)}">Use</button>`;
+    else if (!m.local) ctl = `<button data-use="${esc(m.id)}">Use</button>`;
     else if (m.installed) ctl = `<button data-use="${esc(m.id)}">Use</button><button class="ghost" data-del="${esc(m.id)}">Delete</button>`;
     else ctl = `<button data-use="${esc(m.id)}">Download &amp; use</button>`;
-    return `<div class="setting" data-model="${esc(m.id)}"><div class="what"><b>${esc(m.name)}</b>
-      <span>${esc(m.note)} ${m.size_gb} GB download · about ${m.ram_gb} GB memory${m.installed && !m.in_use ? ' · downloaded' : ''}</span></div>
+    const cloud = ['claude', 'openai'].includes(m.provider);
+    const kind = cloud ? '<span class="mkind cloud">Cloud</span>' : m.provider === 'apple' ? '<span class="mkind">Built in</span>' : '<span class="mkind">On this Mac</span>';
+    const meta = cloud ? 'Sends text only.' : m.provider === 'apple' ? '' :
+      `${m.size_gb} GB download · about ${m.ram_gb} GB memory${m.installed && !m.in_use ? ' · downloaded' : ''}`;
+    const name = m.provider === 'openai' ? `OpenAI (${esc(r.openai_model || 'gpt-5-mini')})` : esc(m.name);
+    return `<div class="setting" data-model="${esc(m.id)}"><div class="what"><b>${name}${kind}</b>
+      <span>${esc(m.note)} ${meta}</span></div>
       <div class="ctl">${ctl}</div></div>`;
   };
   $('#speechModels').innerHTML = r.models.filter(m => m.kind === 'speech').map(row).join('');
   $('#cleanupModels').innerHTML = r.models.filter(m => m.kind === 'cleanup').map(row).join('');
   $('#modelsDisk').textContent = `${gb(r.total_bytes)} in ${r.folder}`;
+  $('#keyClaudeIn').placeholder = r.keys.claude ? `Saved (${r.keys.claude}) — paste to replace` : 'sk-ant-…';
+  $('#keyOpenaiIn').placeholder = r.keys.openai ? `Saved (${r.keys.openai}) — paste to replace` : 'sk-…';
+  if (document.activeElement !== $('#openaiModel')) $('#openaiModel').value = r.openai_model || '';
   $('#memState').textContent = r.loaded ? 'Loaded and ready.' : 'Not loaded — they load when you start dictating.';
   $('#freeNow').disabled = !r.loaded;
   document.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => {
@@ -663,6 +683,16 @@ on('model_progress', p => {
 });
 on('models_changed', () => { if (state.page === 'settings') loadModels(); });
 $('#openModels').onclick = () => api('reveal_models');
+document.querySelectorAll('[data-savekey]').forEach(b => b.onclick = async () => {
+  const inp = b.dataset.savekey === 'claude' ? $('#keyClaudeIn') : $('#keyOpenaiIn');
+  await api('set_key', { provider: b.dataset.savekey, key: inp.value });
+  toast(inp.value.trim() ? 'Key saved to your Keychain' : 'Key removed');
+  inp.value = ''; loadModels();
+});
+$('#openaiModel').onchange = async () => {
+  await api('set_setting', { key: 'openai_model', value: $('#openaiModel').value.trim() || 'gpt-5-mini' });
+  loadModels();
+};
 $('#freeNow').onclick = async () => { await api('free_memory'); setTimeout(loadModels, 800); };
 on('shortcut_recorded', async p => {
   recording = null;

@@ -14,28 +14,55 @@ from . import config
 MODELS_DIR = config.APP_DIR / "models"
 SHARED_CACHE = Path.home() / ".cache" / "huggingface" / "hub"
 
-# kind: "speech" (Whisper, mlx-whisper) or "cleanup" (chat model, mlx-lm).
+# kind: "speech" (audio -> text) or "cleanup" (text -> polished text, and Command Mode).
+# provider: how it runs. whisper / parakeet / mlx are downloaded and run on this Mac;
+# apple is built into macOS; claude / openai are cloud APIs (only the transcript is sent).
 # size_gb: download size. ram_gb: rough memory while loaded.
+LOCAL_PROVIDERS = ("whisper", "parakeet", "mlx")
+CLOUD_PROVIDERS = ("claude", "openai")
 CATALOG = [
-    {"id": "mlx-community/whisper-large-v3-turbo", "kind": "speech", "name": "Whisper large-v3 turbo",
+    {"id": "mlx-community/whisper-large-v3-turbo", "kind": "speech", "provider": "whisper", "name": "Whisper large-v3 turbo",
      "note": "Recommended. Fast and accurate in 99 languages.", "size_gb": 1.6, "ram_gb": 2},
-    {"id": "mlx-community/whisper-small.en-mlx", "kind": "speech", "name": "Whisper small (English)",
+    {"id": "mlx-community/whisper-small.en-mlx", "kind": "speech", "provider": "whisper", "name": "Whisper small (English)",
      "note": "Smallest and fastest. English only, less accurate.", "size_gb": 0.5, "ram_gb": 1},
-    {"id": "mlx-community/whisper-large-v3-mlx", "kind": "speech", "name": "Whisper large-v3",
+    {"id": "mlx-community/whisper-large-v3-mlx", "kind": "speech", "provider": "whisper", "name": "Whisper large-v3",
      "note": "Slower; slightly more accurate on hard audio.", "size_gb": 3.1, "ram_gb": 4},
+    {"id": "mlx-community/parakeet-tdt-0.6b-v3", "kind": "speech", "provider": "parakeet",
+     "name": "Parakeet v3", "note": "NVIDIA's model. Very fast; 25 European languages. Ignores the dictionary.",
+     "size_gb": 2.5, "ram_gb": 2},
+    {"id": "apple:speech", "kind": "speech", "provider": "apple", "name": "Apple on-device",
+     "note": "Built into macOS. Nothing to download; runs outside Sayo's memory.", "size_gb": 0, "ram_gb": 0},
 
-    {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit", "kind": "cleanup", "name": "Qwen3 4B",
+    {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit", "kind": "cleanup", "provider": "mlx", "name": "Qwen3 4B",
      "note": "Light. Older than Qwen3.5 4B; a little more likely to answer instead of edit.", "size_gb": 2.3, "ram_gb": 3},
-    {"id": "mlx-community/Qwen3.5-4B-MLX-4bit", "kind": "cleanup", "name": "Qwen3.5 4B",
+    {"id": "mlx-community/Qwen3.5-4B-MLX-4bit", "kind": "cleanup", "provider": "mlx", "name": "Qwen3.5 4B",
      "note": "Recommended. Small, fast and the best of the light models in our tests.", "size_gb": 3.1, "ram_gb": 4},
-    {"id": "mlx-community/gemma-4-e4b-it-4bit", "kind": "cleanup", "name": "Gemma 4 E4B",
+    {"id": "mlx-community/gemma-4-e4b-it-4bit", "kind": "cleanup", "provider": "mlx", "name": "Gemma 4 E4B",
      "note": "Google's small model; good recall on fixes.", "size_gb": 5.2, "ram_gb": 6},
-    {"id": "mlx-community/Qwen3-8B-4bit", "kind": "cleanup", "name": "Qwen3 8B",
+    {"id": "mlx-community/Qwen3-8B-4bit", "kind": "cleanup", "provider": "mlx", "name": "Qwen3 8B",
      "note": "Middle ground for 16 GB Macs.", "size_gb": 4.6, "ram_gb": 6},
-    {"id": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "kind": "cleanup", "name": "Qwen3 30B",
+    {"id": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "kind": "cleanup", "provider": "mlx", "name": "Qwen3 30B",
      "note": "Best quality, heavy: holds about 18 GB of memory. Needs 32 GB or more.", "size_gb": 17.2, "ram_gb": 18},
+    {"id": "apple:intelligence", "kind": "cleanup", "provider": "apple", "name": "Apple Intelligence",
+     "note": "Apple's on-device model. Free and private; nothing to download.", "size_gb": 0, "ram_gb": 0},
+    {"id": "claude:claude-haiku-5-5", "kind": "cleanup", "provider": "claude", "name": "Claude Haiku 5.5",
+     "note": "Cloud. Fastest and cheapest Claude.", "size_gb": 0, "ram_gb": 0},
+    {"id": "claude:claude-sonnet-5-5", "kind": "cleanup", "provider": "claude", "name": "Claude Sonnet 5.5",
+     "note": "Cloud. Smarter, a little slower.", "size_gb": 0, "ram_gb": 0},
+    {"id": "claude:claude-opus-5-5", "kind": "cleanup", "provider": "claude", "name": "Claude Opus 5.5",
+     "note": "Cloud. Most capable; best for Command Mode, slowest.", "size_gb": 0, "ram_gb": 0},
+    {"id": "openai", "kind": "cleanup", "provider": "openai", "name": "OpenAI",
+     "note": "Cloud. Uses the OpenAI model named below.", "size_gb": 0, "ram_gb": 0},
 ]
 BY_ID = {m["id"]: m for m in CATALOG}
+
+
+def provider(model_id: str) -> str:
+    return BY_ID.get(model_id, {}).get("provider", "mlx")
+
+
+def downloadable(model_id: str) -> bool:
+    return provider(model_id) in LOCAL_PROVIDERS
 
 
 def _repo_dir(repo: str, root: Path = MODELS_DIR) -> Path:
@@ -43,9 +70,12 @@ def _repo_dir(repo: str, root: Path = MODELS_DIR) -> Path:
 
 
 def local_path(repo: str) -> str | None:
-    """Folder of a fully downloaded model, or None. Never touches the network."""
+    """Folder of a fully downloaded model, or None. Never touches the network.
+    Built-in and cloud engines need no files, so they return their id."""
     from huggingface_hub import snapshot_download
 
+    if not downloadable(repo):
+        return repo
     if not _repo_dir(repo).exists():
         return None
     try:
@@ -81,6 +111,8 @@ def _files(repo_dir: Path) -> set[Path]:
 
 
 def disk_size(repo: str) -> int:
+    if not downloadable(repo):
+        return 0
     return sum(f.stat().st_size for f in _files(_repo_dir(repo)))
 
 

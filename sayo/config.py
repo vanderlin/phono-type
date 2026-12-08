@@ -34,6 +34,7 @@ DEFAULTS = {
     "input_device": None,
     "unload_after_minutes": 5,    # free model memory after this long unused; 0 = never
     "auto_delete_models": True,   # delete the previous model when switching
+    "openai_model": "gpt-5-mini",  # used when the cleanup engine is OpenAI
     "typing_wpm": 40,  # baseline for "time saved"
     "styles": {
         "casual": [

@@ -1,6 +1,8 @@
-"""Local models: Whisper (speech -> text) and a small LLM (cleanup + command mode).
+"""Speech (audio -> text) and cleanup (text -> polished text, plus Command Mode) engines.
 
-Both run on Apple Silicon through MLX. All calls must happen on one worker thread.
+Speech: Whisper or Parakeet (MLX, on this Mac) or Apple's on-device recognizer.
+Cleanup: a local MLX chat model, Apple Intelligence, or a cloud API (Claude, OpenAI); the
+cloud ones receive only the transcript, never audio. All calls happen on one worker thread.
 """
 import re
 import time
@@ -81,28 +83,57 @@ class Engine:
         self.tok = None
         self.ready = False
         self.whisper_path = None
+        self.parakeet = None
+        self._clients = {}
         self.last_used = time.monotonic()
 
     # ---------- loading ----------
-    def load(self, status=print):
-        """Load both models from Sayo's models folder (no network). Raises
-        MissingModel if one hasn't been downloaded yet."""
-        import mlx_whisper
+    @property
+    def speech(self) -> str:
+        from . import models
+        return models.provider(self.cfg["whisper_model"])
 
+    @property
+    def brain(self) -> str:
+        from . import models
+        return models.provider(self.cfg["llm_model"])
+
+    def load(self, status=print):
+        """Get both engines ready. Local models load from Sayo's models folder (no network)
+        and raise MissingModel if one hasn't been downloaded yet."""
         from . import models
 
-        wp, lp = models.local_path(self.cfg["whisper_model"]), models.local_path(self.cfg["llm_model"])
-        missing = [m for m, p in ((self.cfg["whisper_model"], wp), (self.cfg["llm_model"], lp)) if not p]
+        sid, cid = self.cfg["whisper_model"], self.cfg["llm_model"]
+        wp, lp = models.local_path(sid), models.local_path(cid)
+        missing = [m for m, p in ((sid, wp), (cid, lp)) if not p]
         if missing:
             raise MissingModel(missing)
+        silence = np.zeros(16000, dtype=np.float32)
+
         status("Loading speech model…")
         self.whisper_path = wp
-        mlx_whisper.transcribe(np.zeros(16000, dtype=np.float32), path_or_hf_repo=wp)
-        status("Loading cleanup model…")
-        from mlx_lm import load
+        if self.speech == "whisper":
+            import mlx_whisper
+            mlx_whisper.transcribe(silence, path_or_hf_repo=wp)
+        elif self.speech == "parakeet":
+            from parakeet_mlx import from_pretrained
+            self.parakeet = from_pretrained(wp)
+            self._parakeet(silence)
+        elif self.speech == "apple":
+            from .apple import HELPER
+            if not HELPER.status().get("speech"):
+                raise RuntimeError("Apple speech recognition isn't available on this Mac")
 
-        self.llm, self.tok = load(lp)
-        self._chat("Say OK.", "OK?", max_tokens=2)  # compile kernels
+        status("Loading cleanup model…")
+        if self.brain == "mlx":
+            from mlx_lm import load
+            self.llm, self.tok = load(lp)
+            self._chat("Say OK.", "OK?", max_tokens=2)  # compile kernels
+        elif self.brain == "apple":
+            from .apple import HELPER
+            st = HELPER.status().get("llm")
+            if st != "available":
+                raise RuntimeError(st or "Apple Intelligence is unavailable")
         self.ready = True
         self.last_used = time.monotonic()
 
@@ -114,15 +145,41 @@ class Engine:
         import mlx.core as mx
         from mlx_whisper.transcribe import ModelHolder
 
+        from .apple import HELPER
+
         self.ready = False
-        self.llm = self.tok = None
+        self.llm = self.tok = self.parakeet = None
+        self._clients = {}
         ModelHolder.model = None
         ModelHolder.model_path = None
+        HELPER.stop()
         gc.collect()
         mx.clear_cache()
 
     # ---------- speech ----------
     def transcribe(self, audio: np.ndarray) -> str:
+        if self.speech == "parakeet":
+            text = self._parakeet(audio)
+        elif self.speech == "apple":
+            from .apple import HELPER
+            text = HELPER.transcribe(audio, self.cfg.get("language"))
+        else:
+            text = self._whisper(audio)
+        text = text.strip()
+        if text.lower() in WHISPER_JUNK:
+            return ""
+        return self._apply_replacements(text)
+
+    def _parakeet(self, audio: np.ndarray) -> str:
+        import mlx.core as mx
+        from parakeet_mlx.audio import get_logmel
+
+        if len(audio) < 16000 // 4:
+            return ""
+        mel = get_logmel(mx.array(audio.astype(np.float32)), self.parakeet.preprocessor_config)
+        return self.parakeet.generate(mel)[0].text
+
+    def _whisper(self, audio: np.ndarray) -> str:
         import mlx_whisper
 
         words = self.cfg.get("dictionary") or []
@@ -138,10 +195,7 @@ class Engine:
             hallucination_silence_threshold=2.0,
             word_timestamps=True,  # required by hallucination_silence_threshold
         )
-        text = " ".join(s["text"].strip() for s in res.get("segments", [])).strip()
-        if text.lower() in WHISPER_JUNK:
-            return ""
-        return self._apply_replacements(text)
+        return " ".join(s["text"].strip() for s in res.get("segments", []))
 
     def _apply_replacements(self, text: str) -> str:
         for heard, wanted in (self.cfg.get("replacements") or {}).items():
@@ -150,22 +204,94 @@ class Engine:
 
     # ---------- LLM ----------
     def _chat(self, system: str, user: str, max_tokens: int, shots=()) -> str:
-        from mlx_lm import generate
+        brain = self.brain
+        if brain == "claude":
+            out = self._claude(system, user, max_tokens, shots)
+        elif brain == "openai":
+            out = self._openai(system, user, shots)
+        elif brain == "apple":
+            from .apple import HELPER
+            if shots:
+                system += "\n\nExamples (input → output):\n" + "\n".join(
+                    f"{q}\n→ {a}\n" for q, a in shots)
+            out = HELPER.chat(system, user)
+        else:
+            out = self._mlx(system, user, max_tokens, shots)
+        out = re.sub(r"<think>.*?</think>", "", out, flags=re.DOTALL)
+        return out.strip()
 
-        messages = [{"role": "system", "content": system}]
+    @staticmethod
+    def _messages(user, shots):
+        messages = []
         for q, a in shots:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
         messages.append({"role": "user", "content": user})
+        return messages
+
+    def _mlx(self, system, user, max_tokens, shots):
+        from mlx_lm import generate
+
+        messages = [{"role": "system", "content": system}] + self._messages(user, shots)
         # enable_thinking=False stops Qwen3/3.5 reasoning before they answer; other
         # chat templates ignore it.
         prompt = self.tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False,
                                               enable_thinking=False)
-        out = generate(self.llm, self.tok, prompt=prompt, max_tokens=max_tokens, verbose=False)
-        out = re.sub(r"<think>.*?</think>", "", out, flags=re.DOTALL)
-        return out.strip()
+        return generate(self.llm, self.tok, prompt=prompt, max_tokens=max_tokens, verbose=False)
+
+    def _client(self, brain):
+        from . import keys
+
+        if brain not in self._clients:
+            key = keys.get(brain)
+            if brain == "claude":
+                import os
+
+                import anthropic
+                if not key and not os.environ.get("ANTHROPIC_API_KEY"):
+                    raise RuntimeError("Add your Anthropic API key in Settings › Models")
+                self._clients[brain] = anthropic.Anthropic(api_key=key, timeout=30, max_retries=1)
+            else:
+                if not key:
+                    raise RuntimeError("Add your OpenAI API key in Settings › Models")
+                import openai
+                self._clients[brain] = openai.OpenAI(api_key=key, timeout=30, max_retries=1)
+        return self._clients[brain]
+
+    def _claude(self, system, user, max_tokens, shots):
+        model = self.cfg["llm_model"].split(":", 1)[1]
+        client = self._client("claude")
+        args = dict(model=model, max_tokens=max(4096, max_tokens * 2), system=system,
+                    messages=self._messages(user, shots))
+        if model.startswith("claude-haiku"):
+            # Haiku can skip thinking entirely, the fastest setting for short edits.
+            res = client.messages.create(**args, thinking={"type": "disabled"},
+                                         output_config={"effort": "low"})
+        else:
+            # Sonnet and Opus 5.5 always think; low effort keeps that short. If the model
+            # declines, the API retries on a fallback model in the same call.
+            res = client.beta.messages.create(**args, output_config={"effort": "low"},
+                                              betas=["server-side-fallback-2026-07-01"],
+                                              fallbacks="default")
+        if res.stop_reason == "refusal":
+            raise RuntimeError("Claude declined this request")
+        return "".join(b.text for b in res.content if b.type == "text")
+
+    def _openai(self, system, user, shots):
+        import openai
+
+        client = self._client("openai")
+        model = self.cfg.get("openai_model") or "gpt-5-mini"
+        messages = [{"role": "system", "content": system}] + self._messages(user, shots)
+        try:
+            res = client.chat.completions.create(model=model, messages=messages,
+                                                 reasoning_effort="minimal")
+        except openai.BadRequestError:
+            # not a reasoning model, or one without a "minimal" setting
+            res = client.chat.completions.create(model=model, messages=messages)
+        return res.choices[0].message.content or ""
 
     def cleanup(self, raw: str, style: str, app_name: str | None) -> str:
-        if not self.cfg.get("ai_cleanup") or self.llm is None:
+        if not self.cfg.get("ai_cleanup") or (self.brain == "mlx" and self.llm is None):
             return raw
         if len(raw.split()) <= 2 and not re.search(r"\b(um|uh|new line|period|comma)\b", raw, re.I):
             return raw
@@ -177,8 +303,13 @@ class Engine:
             parts.append("Dictionary (spell exactly like this): " + ", ".join(self.cfg["dictionary"]))
         system = CLEANUP_SYSTEM + "\n\n" + "\n".join(parts)
         shots = [(f"<transcript>{q}</transcript>", a) for q, a in FEW_SHOT]
-        out = self._chat(system, f"<transcript>{raw}</transcript>",
-                         max_tokens=int(len(raw) / 2) + 64, shots=shots)
+        try:
+            out = self._chat(system, f"<transcript>{raw}</transcript>",
+                             max_tokens=int(len(raw) / 2) + 64, shots=shots)
+        except Exception as e:  # noqa: BLE001 - offline, bad key, rate limit…
+            print(f"[sayo] cleanup failed ({self.brain}): {e}")
+            self.last_error = str(e)
+            return basic_tidy(raw)
         out = re.sub(r"^\s*</?transcript>\s*|\s*</?transcript>\s*$", "", out).strip()
         out = "\n".join(line.rstrip() for line in out.splitlines())
         if not self._looks_like_edit(raw, out):

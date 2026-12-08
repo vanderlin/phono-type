@@ -18,7 +18,7 @@ from AppKit import (
 )
 from PyObjCTools import AppHelper
 
-from . import brand, config, models, system
+from . import brand, config, keys, models, system
 from .audio import Recorder, is_silent, normalize
 from .dashboard import Dashboard
 from .engine import Engine, MissingModel, apply_snippets
@@ -306,7 +306,10 @@ class Sayo(rumps.App):
         self.refresh_cfg()
         self.engine.ready = False
         self.jobs.put(("load",))
-        if self.cfg.get("auto_delete_models", True) and old:
+        if (self.cfg.get("auto_delete_models", True) and old
+                and models.downloadable(old) and models.downloadable(repo)):
+            # Only when trading one local model for another: switching to a built-in or
+            # cloud engine to try it keeps the local model for switching back.
             # after the reload has let go of the old files
             self.jobs.put(("delete", old))
         self.dashboard.emit("models_changed", {})
@@ -347,6 +350,10 @@ class Sayo(rumps.App):
             else:
                 style = config.style_for(self.cfg, session["bundle"])
                 text = apply_snippets(self.cfg, self.engine.cleanup(raw, style, session["app"]))
+                err = getattr(self.engine, "last_error", None)
+                if err:
+                    self.engine.last_error = None
+                    on_main(self._set_status, f"Cleanup failed, used basic tidy: {err[:90]}", "err")
             mode = "dictation"
             if self.cfg.get("add_trailing_space") and text and text[-1] in ".!?,:;":
                 text += " "
@@ -491,7 +498,8 @@ class Sayo(rumps.App):
             mics = []
         values = {k: self.cfg.get(k) for k in (
             "ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard",
-            "input_device", "language", "unload_after_minutes", "auto_delete_models")}
+            "input_device", "language", "unload_after_minutes", "auto_delete_models",
+            "openai_model")}
         values["launch_at_login"] = LOGIN_AGENT.exists()
         add = lambda opts, cur: opts if any(o[0] == cur for o in opts) else opts + [[cur, cur]]  # noqa: E731
         return {
@@ -516,6 +524,8 @@ class Sayo(rumps.App):
             self._back_to_idle()
         elif key == "input_device":
             self.recorder.device = value
+        elif key == "openai_model":
+            self.engine._clients.pop("openai", None)
         elif key in ("whisper_model", "llm_model") and value != old:
             self.engine.ready = False
             self.jobs.put(("load",))
@@ -527,13 +537,23 @@ class Sayo(rumps.App):
         for m in models.CATALOG:
             dl = self.downloads.active.get(m["id"])
             size = models.disk_size(m["id"])
-            out.append({**m, "installed": bool(size) and models.local_path(m["id"]) is not None,
+            local = models.downloadable(m["id"])
+            out.append({**m, "installed": (bool(size) and models.local_path(m["id"]) is not None) if local else True,
+                        "local": local,
+                        "needs_key": m["provider"] in models.CLOUD_PROVIDERS and not keys.get(m["provider"])
+                        and not (m["provider"] == "claude" and os.environ.get("ANTHROPIC_API_KEY")),
                         "disk_bytes": size, "in_use": m["id"] in in_use,
                         "pending": m["id"] in self.pending_switch.values(),
                         "downloading": {"done": dl["done"], "total": dl["total"]} if dl else None})
         total = sum(m["disk_bytes"] for m in out)
         return {"models": out, "total_bytes": total, "folder": str(models.MODELS_DIR),
-                "loaded": self.engine.ready}
+                "loaded": self.engine.ready, "openai_model": self.cfg.get("openai_model"),
+                "keys": {p: keys.masked(p) for p in keys.PROVIDERS}}
+
+    def api_set_key(self, provider, key):
+        keys.set(provider, key)
+        self.engine._clients.pop(provider, None)
+        self.dashboard.emit("models_changed", {})
 
     def api_use_model(self, id):
         if id not in models.BY_ID:
@@ -546,6 +566,8 @@ class Sayo(rumps.App):
         self.dashboard.emit("models_changed", {})
 
     def api_delete_model(self, id):
+        if not models.downloadable(id):
+            raise ValueError("Nothing to delete: this engine has no files on disk.")
         if id in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
             raise ValueError("That model is in use. Switch to another one first.")
         self.jobs.put(("delete", id))
