@@ -103,13 +103,15 @@ def style_for(cfg: dict, bundle_id: str | None) -> str:
 
 def migrate_from_sayo() -> bool:
     """One-time move of ~/Library/Application Support/Sayo (database, models, settings) to
-    the Phono Type folder. A rename on the same disk: instant, nothing re-downloads.
-    In the App Sandbox home is the app's container, so this only ever moves the
-    container's own Sayo folder (left by earlier TestFlight builds), never the
+    the Phono Type folder: renames on the same disk, so it is instant and nothing
+    re-downloads. Runs while the new folder has no database yet (something may already
+    have created it empty). In the App Sandbox home is the app's container, so this only
+    moves the container's own Sayo folder (left by earlier TestFlight builds), never the
     direct-download app's data. Skipped while an old Sayo copy is still running."""
     import fcntl
+    import shutil
 
-    if APP_DIR.exists() or not OLD_APP_DIR.is_dir():
+    if not OLD_APP_DIR.is_dir() or (APP_DIR / "sayo.db").exists():
         return False
     lock = OLD_APP_DIR / "app.lock"
     if lock.exists():
@@ -121,7 +123,19 @@ def migrate_from_sayo() -> bool:
             return False
         finally:
             os.close(fd)
-    APP_DIR.parent.mkdir(parents=True, exist_ok=True)
-    OLD_APP_DIR.rename(APP_DIR)
+    if not APP_DIR.exists():
+        APP_DIR.parent.mkdir(parents=True, exist_ok=True)
+        OLD_APP_DIR.rename(APP_DIR)
+    else:
+        for item in OLD_APP_DIR.iterdir():
+            dest = APP_DIR / item.name
+            if dest.is_dir() and item.is_dir() and not any(dest.iterdir()):
+                dest.rmdir()
+            if not dest.exists():
+                item.rename(dest)
+        if not any(OLD_APP_DIR.iterdir()):
+            OLD_APP_DIR.rmdir()
+        else:
+            shutil.move(str(OLD_APP_DIR), str(APP_DIR / "from-sayo"))  # leftovers, kept
     print(f"[sayo] moved {OLD_APP_DIR} to {APP_DIR}")
     return True
