@@ -1,0 +1,76 @@
+"""App identity, paths and default settings. Settings themselves live in the database."""
+from pathlib import Path
+
+APP_NAME = "Sayo"
+BUNDLE_ID = "local.sayo.dictation"
+
+APP_DIR = Path.home() / "Library" / "Application Support" / APP_NAME
+DB_PATH = APP_DIR / "sayo.db"
+LEGACY_DIR = Path.home() / "Library" / "Application Support" / "VTT"
+# Database from when the app was called Utter; copied over on first launch as Sayo.
+PREVIOUS_DB = Path.home() / "Library" / "Application Support" / "Utter" / "utter.db"
+
+# Modifier flag bits (CGEventFlags) used by shortcuts.
+CTRL = 0x40000
+
+DEFAULTS = {
+    # Shortcuts. type "modifier" = a modifier key pressed on its own (fn, right ⌥ …),
+    # type "key" = a regular key, optionally with modifiers held. mods = required flags.
+    "shortcuts": {
+        "dictate": {"type": "modifier", "key": 63, "mods": 0},          # hold fn
+        "command": {"type": "modifier", "key": 63, "mods": CTRL},       # hold fn + ⌃
+        "hands_free": None,                                             # optional toggle key
+    },
+    "whisper_model": "mlx-community/whisper-large-v3-turbo",
+    "llm_model": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+    "language": None,  # None = auto-detect
+    "ai_cleanup": True,
+    "sounds": True,
+    "show_idle_pill": True,
+    "add_trailing_space": True,
+    "restore_clipboard": True,
+    "min_hold_seconds": 0.25,
+    "double_tap_seconds": 0.35,
+    "input_device": None,
+    "typing_wpm": 40,  # baseline for "time saved"
+    "styles": {
+        "casual": [
+            "com.tinyspeck.slackmacgap", "com.apple.MobileSMS", "com.hnc.Discord",
+            "net.whatsapp.WhatsApp", "ru.keepcoder.Telegram", "com.facebook.archon",
+        ],
+        "formal": [
+            "com.apple.mail", "com.microsoft.Outlook", "com.superhuman.electron",
+            "com.microsoft.Word", "com.apple.iWork.Pages",
+        ],
+        "code": [
+            "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed",
+            "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+            "com.mitchellh.ghostty", "com.apple.dt.Xcode", "com.jetbrains.*",
+            "com.anthropic.claudefordesktop",
+        ],
+    },
+    "style_prompts": {
+        "default": "Write clean, natural prose with correct punctuation.",
+        "casual": "This is a chat message. Keep it conversational and light. "
+                  "Do not add a trailing period to a single short sentence.",
+        "formal": "This is an email or document. Use complete sentences, proper "
+                  "capitalization and punctuation, and paragraph breaks where the topic shifts.",
+        "code": "This is a developer tool. Preserve technical terms, file names, code "
+                "identifiers (snake_case, camelCase, dotted.paths), flags and CLI commands "
+                "exactly. Do not add markdown.",
+    },
+}
+
+DEFAULT_SNIPPETS = {"my calendar link": "https://cal.example.com/me"}
+
+
+def style_for(cfg: dict, bundle_id: str | None) -> str:
+    if not bundle_id:
+        return "default"
+    for style, ids in cfg.get("styles", {}).items():
+        for pattern in ids:
+            if pattern.endswith("*") and bundle_id.startswith(pattern[:-1]):
+                return style
+            if pattern == bundle_id:
+                return style
+    return "default"

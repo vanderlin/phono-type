@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sayo</title>
+<style>
+:root {
+  --bg: #f7f6f3; --side: #efede8; --card: #ffffff; --line: #e6e3dc; --line-2: #d9d5cc;
+  --ink: #1d1b18; --ink-2: #5f5a52; --ink-3: #8f897f;
+  --accent: #111111; --accent-soft: #ececea; --accent-ink: #ffffff;
+  --danger: #c2412d; --ok: #1f8a4c; --chip: #f1efea; --key: #ffffff;
+  --shadow: 0 1px 2px rgba(29,27,24,.05), 0 0 0 1px var(--line);
+  --grid: #ece9e2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1a19; --side: #222120; --card: #262524; --line: #34322f; --line-2: #43403c;
+    --ink: #f1efea; --ink-2: #b5b0a7; --ink-3: #85807a;
+    --accent: #f2f1ee; --accent-soft: #34322f; --accent-ink: #111111;
+    --danger: #ef7b67; --ok: #5cc98a; --chip: #2f2d2b; --key: #33312f;
+    --shadow: 0 0 0 1px var(--line); --grid: #302e2b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  color: var(--ink); background: var(--bg); display: flex; overflow: hidden;
+  -webkit-user-select: none; user-select: none; -webkit-font-smoothing: antialiased;
+}
+input, textarea, select, button { font: inherit; color: inherit; }
+.selectable, input, textarea { -webkit-user-select: text; user-select: text; }
+
+/* ---------- sidebar ---------- */
+aside {
+  width: 216px; flex: none; background: var(--side); border-right: 1px solid var(--line);
+  padding: 44px 12px 14px; display: flex; flex-direction: column; gap: 2px;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 18px; }
+.brand svg { width: 28px; height: 28px; flex: none; }
+.brand b { font-size: 17px; letter-spacing: -.01em; }
+nav a {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
+  color: var(--ink-2); text-decoration: none; cursor: default; font-weight: 500;
+}
+nav a svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round; flex: none; }
+nav a:hover { background: rgba(127,120,110,.10); color: var(--ink); }
+nav a.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+.side-foot { margin-top: auto; padding: 10px; border-radius: 10px; background: var(--card);
+  box-shadow: var(--shadow); font-size: 12px; color: var(--ink-2); }
+.side-foot .row { display: flex; align-items: center; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dot.ok { background: var(--ok); } .dot.busy { background: #d99a1e; } .dot.err { background: var(--danger); }
+.side-foot .hint { margin-top: 6px; color: var(--ink-3); }
+
+/* ---------- main ---------- */
+main { flex: 1; overflow-y: auto; padding: 40px 44px 60px; }
+.page { display: none; max-width: 900px; margin: 0 auto; }
+.page.on { display: block; }
+h1 { font-size: 24px; letter-spacing: -.02em; margin: 0 0 4px; }
+h2 { font-size: 14px; margin: 0 0 12px; letter-spacing: -.005em; }
+.sub { color: var(--ink-2); margin: 0 0 26px; }
+.card { background: var(--card); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; }
+.grid { display: grid; gap: 14px; }
+.g4 { grid-template-columns: repeat(4, 1fr); } .g2 { grid-template-columns: 1.4fr 1fr; }
+.section { margin-top: 22px; }
+.muted { color: var(--ink-3); }
+kbd {
+  display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 6px; background: var(--key);
+  box-shadow: 0 0 0 1px var(--line-2), 0 1px 0 1px var(--line-2); font: 600 12px -apple-system;
+  text-align: center; color: var(--ink);
+}
+
+/* stat tiles */
+.stat .label { color: var(--ink-2); font-size: 12px; font-weight: 500; }
+.stat .value { font-size: 28px; font-weight: 650; letter-spacing: -.02em; margin-top: 4px;
+  font-variant-numeric: tabular-nums; }
+.stat .value small { font-size: 14px; font-weight: 500; color: var(--ink-2); margin-left: 3px; }
+.stat .foot { color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+
+/* chart */
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; }
+.chart { position: relative; height: 170px; margin-top: 10px; }
+.chart svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.chart .bar { fill: var(--accent); }
+.chart .hit { fill: transparent; }
+.chart .hit:hover + .bar, .chart g:hover .bar { opacity: .75; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .axis { fill: var(--ink-3); font-size: 10.5px; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg);
+  padding: 5px 9px; border-radius: 7px; font-size: 12px; white-space: nowrap; transform: translate(-50%, -100%);
+  opacity: 0; transition: opacity .08s; }
+.tip b { font-variant-numeric: tabular-nums; }
+
+/* lists */
+.list { display: flex; flex-direction: column; }
+.item { display: flex; gap: 14px; padding: 12px 4px; border-top: 1px solid var(--line); align-items: flex-start; }
+.item:first-child { border-top: 0; }
+.item .time { width: 62px; flex: none; color: var(--ink-3); font-size: 12px; padding-top: 1px;
+  font-variant-numeric: tabular-nums; }
+.item .body { flex: 1; min-width: 0; }
+.item .text { white-space: pre-wrap; word-wrap: break-word; }
+.item .raw { margin-top: 6px; padding: 8px 10px; background: var(--chip); border-radius: 8px;
+  color: var(--ink-2); font-size: 12.5px; display: none; white-space: pre-wrap; }
+.item.showraw .raw { display: block; }
+.item .meta { margin-top: 4px; color: var(--ink-3); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+.tag { padding: 0 6px; border-radius: 5px; background: var(--chip); color: var(--ink-2); font-size: 11px; font-weight: 500; }
+.tag.cmd { background: var(--accent-soft); color: var(--accent); }
+.item .actions { display: flex; gap: 4px; opacity: 0; transition: opacity .1s; flex: none; }
+.item:hover .actions { opacity: 1; }
+.day { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 22px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+.day:first-child { margin-top: 0; }
+.apps .row { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
+.apps .row:first-child { border-top: 0; }
+.apps .bar-bg { height: 4px; border-radius: 2px; background: var(--chip); margin-top: 6px; }
+.apps .bar-fg { height: 4px; border-radius: 2px; background: var(--accent); }
+.empty { text-align: center; padding: 40px 10px; color: var(--ink-3); }
+
+/* controls */
+button, .btn {
+  border: 0; background: var(--chip); color: var(--ink); padding: 6px 12px; border-radius: 8px;
+  font-weight: 500; cursor: default; white-space: nowrap;
+}
+button:hover { filter: brightness(.97); }
+@media (prefers-color-scheme: dark) { button:hover { filter: brightness(1.15); } }
+button.primary { background: var(--accent); color: var(--accent-ink); }
+button.ghost { background: transparent; color: var(--ink-2); padding: 4px 8px; }
+button.ghost:hover { background: var(--chip); color: var(--ink); }
+button.danger { color: var(--danger); }
+button.armed { background: var(--danger); color: #fff; }
+button.recording { background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+input[type=text], input[type=search], textarea, select {
+  background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px;
+  outline: none; width: 100%;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
+.form-row { display: flex; gap: 8px; align-items: center; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.toolbar input { flex: 1; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; background: var(--chip); padding: 4px 6px 4px 11px;
+  border-radius: 999px; font-weight: 500; }
+.chip button { padding: 0 6px; background: transparent; color: var(--ink-3); border-radius: 999px; }
+.chip button:hover { color: var(--danger); }
+
+.setting { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 13px 0;
+  border-top: 1px solid var(--line); }
+.setting:first-of-type { border-top: 0; }
+.setting .what b { display: block; font-weight: 550; }
+.setting .what span { color: var(--ink-3); font-size: 12.5px; }
+.setting .ctl { display: flex; gap: 8px; align-items: center; flex: none; }
+.setting select { width: 240px; }
+.switch { position: relative; width: 36px; height: 21px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch span { position: absolute; inset: 0; background: var(--line-2); border-radius: 999px; transition: .15s; }
+.switch span::after { content: ""; position: absolute; width: 17px; height: 17px; left: 2px; top: 2px;
+  background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(15px); }
+
+.snip { display: grid; grid-template-columns: 200px 1fr auto; gap: 14px; align-items: start; }
+.snip .trigger { font-weight: 600; }
+.snip .exp { color: var(--ink-2); white-space: pre-wrap; word-wrap: break-word; }
+.style-card textarea { margin-top: 8px; }
+.style-card .badge { font-size: 11px; color: var(--ink-3); }
+.note { font-size: 12.5px; color: var(--ink-3); margin-top: 10px; }
+.saved { color: var(--ok); font-size: 12px; opacity: 0; transition: opacity .2s; }
+.saved.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<aside>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#eee"/><path fill="#000" fill-rule="evenodd" d="M10.90,32.00 a21.10,21.10 0 1,0 42.20,0 a21.10,21.10 0 1,0 -42.20,0 Z M27.78,32.00 a4.22,4.22 0 1,0 8.44,0 a4.22,4.22 0 1,0 -8.44,0 Z"/><circle cx="13.01" cy="13.01" r="2.11" fill="#000"/><rect x="13.01" y="10.90" width="18.99" height="0.7" fill="#000"/><rect x="10.90" y="13.01" width="0.7" height="18.99" fill="#000"/></svg>
+    <b>Sayo</b>
+  </div>
+  <nav>
+    <a data-page="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+    <a data-page="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>History</a>
+    <a data-page="dictionary"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7"/></svg>Dictionary</a>
+    <a data-page="snippets"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>Snippets</a>
+    <a data-page="style"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>Style</a>
+    <a data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a>
+  </nav>
+  <div class="side-foot">
+    <div class="row"><span class="dot" id="statusDot"></span><span id="statusText">Starting…</span></div>
+    <div class="hint" id="sideHint"></div>
+  </div>
+</aside>
+
+<main>
+  <!-- HOME -->
+  <section class="page on" id="page-home">
+    <h1 id="greeting">Welcome back</h1>
+    <p class="sub" id="homeHint">Hold <kbd>fn</kbd> anywhere and start talking.</p>
+    <div class="grid g4">
+      <div class="card stat"><div class="label">Words dictated</div><div class="value" id="sWords">0</div><div class="foot" id="sWordsFoot">&nbsp;</div></div>
+      <div class="card stat"><div class="label">Speaking speed</div><div class="value" id="sWpm">0<small>wpm</small></div><div class="foot" id="sWpmFoot">vs. ~40 wpm typing</div></div>
+      <div class="card stat"><div class="label">Time saved</div><div class="value" id="sSaved">0<small>min</small></div><div class="foot">compared with typing</div></div>
+      <div class="card stat"><div class="label">Day streak</div><div class="value" id="sStreak">0<small>days</small></div><div class="foot" id="sStreakFoot">&nbsp;</div></div>
+    </div>
+    <div class="card section">
+      <div class="chart-head"><h2>Words per day</h2><span class="muted" style="font-size:12px">Last 30 days</span></div>
+      <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
+    </div>
+    <div class="grid g2 section">
+      <div class="card">
+        <div class="chart-head"><h2>Recent</h2><button class="ghost" data-goto="history">View all</button></div>
+        <div class="list" id="recent"></div>
+      </div>
+      <div class="card apps">
+        <h2>Where you dictate</h2>
+        <div id="topApps"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="page" id="page-history">
+    <h1>History</h1>
+    <p class="sub">Everything you've dictated, stored only on this Mac.</p>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search dictations…">
+      <button class="danger" id="clearAll">Clear history</button>
+    </div>
+    <div class="card"><div id="historyList"></div>
+      <div style="text-align:center;margin-top:10px"><button id="more" class="ghost" style="display:none">Load more</button></div>
+    </div>
+  </section>
+
+  <!-- DICTIONARY -->
+  <section class="page" id="page-dictionary">
+    <h1>Dictionary</h1>
+    <p class="sub">Names, jargon and acronyms spelled exactly the way you want them.</p>
+    <div class="card">
+      <h2>Words</h2>
+      <form class="form-row" id="wordForm"><input type="text" id="wordIn" placeholder="e.g. Kubernetes, Priya, IDEO"><button class="primary">Add</button></form>
+      <div class="chips" id="words"></div>
+    </div>
+    <div class="card section">
+      <h2>Replacements</h2>
+      <p class="muted" style="margin:-6px 0 12px">When the transcript says the first thing, write the second.</p>
+      <form class="form-row" id="replForm"><input type="text" id="heardIn" placeholder="Heard (e.g. vander lin)">
+        <span class="muted">→</span><input type="text" id="wantedIn" placeholder="Write as (e.g. Vanderlin)"><button class="primary">Add</button></form>
+      <div class="list" id="repls" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- SNIPPETS -->
+  <section class="page" id="page-snippets">
+    <h1>Snippets</h1>
+    <p class="sub">Say a short cue and Sayo inserts the full text: links, addresses, sign-offs.</p>
+    <div class="card">
+      <form id="snipForm" class="grid" style="grid-template-columns:220px 1fr auto;align-items:start">
+        <input type="text" id="snipTrigger" placeholder="When I say… (e.g. my address)">
+        <textarea id="snipExp" placeholder="Insert…" style="min-height:38px"></textarea>
+        <button class="primary" id="snipSave">Add</button>
+      </form>
+    </div>
+    <div class="card section"><div class="list" id="snips"></div></div>
+  </section>
+
+  <!-- STYLE -->
+  <section class="page" id="page-style">
+    <h1>Style</h1>
+    <p class="sub">Sayo changes its tone to suit the app you're dictating into.</p>
+    <div class="grid" style="grid-template-columns:1fr 1fr" id="styleCards"></div>
+    <div class="card section">
+      <h2>Apps</h2>
+      <p class="muted" style="margin:-6px 0 8px">Apps you've dictated into. Pick the style each one should use.</p>
+      <div id="appStyles"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings">
+    <h1>Settings</h1>
+    <p class="sub">Shortcuts, microphone, models and behavior.</p>
+    <div class="card">
+      <h2>Shortcuts</h2>
+      <div id="shortcuts"></div>
+      <p class="note">While holding the dictate shortcut, tap <kbd>Space</kbd> to go hands-free. Double-tapping also locks hands-free. <kbd>Esc</kbd> cancels.
+        If you use <kbd>fn</kbd>, set System Settings › Keyboard › “Press 🌐 key to” to <b>Do Nothing</b>.</p>
+    </div>
+    <div class="card section">
+      <h2>General</h2>
+      <div id="toggles"></div>
+    </div>
+    <div class="card section">
+      <h2>Audio &amp; language</h2>
+      <div class="setting"><div class="what"><b>Microphone</b><span>Opened only while you're dictating.</span></div>
+        <div class="ctl"><select id="mic"></select></div></div>
+      <div class="setting"><div class="what"><b>Language</b><span>Auto-detect handles 100+ languages.</span></div>
+        <div class="ctl"><select id="lang"></select></div></div>
+    </div>
+    <div class="card section">
+      <h2>Models</h2>
+      <div class="setting"><div class="what"><b>Speech recognition</b><span>Whisper, running locally with MLX.</span></div>
+        <div class="ctl"><select id="whisperModel"></select></div></div>
+      <div class="setting"><div class="what"><b>Cleanup &amp; Command Mode</b><span>Local language model that polishes text.</span></div>
+        <div class="ctl"><select id="llmModel"></select></div></div>
+      <p class="note">Changing a model downloads it on first use, then reloads in the background.</p>
+    </div>
+    <div class="card section">
+      <h2>Privacy &amp; data</h2>
+      <div class="setting"><div class="what"><b>Accessibility permission</b><span>Needed to detect shortcuts and insert text.</span></div>
+        <div class="ctl"><span id="axStatus" class="muted"></span><button id="openAx">Open Settings</button></div></div>
+      <div class="setting"><div class="what"><b>Your data</b><span id="dbPath" class="selectable"></span></div>
+        <div class="ctl"><button id="openData">Show in Finder</button><button id="openLogs">Logs</button></div></div>
+      <p class="note">Audio and text are processed on this Mac. Nothing is sent to any server.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+// ------------------------------------------------------------------ bridge
+let seq = 0; const pending = {};
+function api(method, args = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq; pending[id] = { resolve, reject };
+    window.webkit.messageHandlers.api.postMessage(JSON.stringify({ id, method, args }));
+  });
+}
+window.__reply = (id, result, err) => {
+  const p = pending[id]; if (!p) return; delete pending[id];
+  err ? p.reject(new Error(err)) : p.resolve(result);
+};
+const listeners = {};
+window.__event = (name, payload) => (listeners[name] || []).forEach(fn => fn(payload));
+const on = (name, fn) => (listeners[name] = listeners[name] || []).push(fn);
+
+// ------------------------------------------------------------------ helpers
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Number(n || 0).toLocaleString();
+const timeOf = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), t = new Date(); t.setHours(0, 0, 0, 0);
+  const dd = new Date(d); dd.setHours(0, 0, 0, 0);
+  const diff = Math.round((t - dd) / 864e5);
+  if (diff === 0) return 'Today'; if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' });
+}
+function armButton(btn, label, action) {
+  if (btn.classList.contains('armed')) { btn.classList.remove('armed'); btn.textContent = label; action(); return; }
+  btn.classList.add('armed'); btn.textContent = 'Click again to confirm';
+  setTimeout(() => { btn.classList.remove('armed'); btn.textContent = label; }, 3000);
+}
+const ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+
+let state = { shortcuts: {}, page: 'home' };
+
+// ------------------------------------------------------------------ nav
+function go(page) {
+  state.page = page;
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + page));
+  ({ home: loadHome, history: () => loadHistory(true), dictionary: loadDictionary, snippets: loadSnippets,
+     style: loadStyle, settings: loadSettings }[page])();
+  $('main').scrollTop = 0;
+}
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => go(a.dataset.page));
+document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => go(b.dataset.goto));
+
+// ------------------------------------------------------------------ status
+function setStatus(s) {
+  $('#statusText').textContent = s.text;
+  $('#statusDot').className = 'dot ' + (s.level || '');
+  state.shortcuts = s.shortcuts || state.shortcuts;
+  const d = state.shortcuts.dictate;
+  $('#sideHint').innerHTML = d ? `Hold <kbd>${esc(d.label)}</kbd> to dictate` : '';
+  $('#homeHint').innerHTML = d ? `Hold <kbd>${esc(d.label)}</kbd> anywhere and start talking.` +
+    (state.shortcuts.command ? ` Add <kbd>${esc(state.shortcuts.command.label)}</kbd> for Command Mode.` : '') : '';
+}
+on('status', setStatus);
+
+// ------------------------------------------------------------------ home
+function greet() {
+  const h = new Date().getHours();
+  $('#greeting').textContent = h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+async function loadHome() {
+  greet();
+  const o = await api('overview');
+  setStatus(o.status);
+  const s = o.stats;
+  $('#sWords').textContent = fmt(s.total_words);
+  $('#sWordsFoot').textContent = `${fmt(s.words_today)} today · ${fmt(s.words_week)} this week`;
+  $('#sWpm').innerHTML = `${s.wpm || '—'}<small>wpm</small>`;
+  $('#sWpmFoot').textContent = s.wpm ? `${(s.wpm / o.typing_wpm).toFixed(1)}× faster than typing` : 'after your first few dictations';
+  const m = s.time_saved_min;
+  $('#sSaved').innerHTML = m >= 60 ? `${(m / 60).toFixed(1)}<small>hr</small>` : `${Math.round(m)}<small>min</small>`;
+  $('#sStreak').innerHTML = `${s.streak}<small>${s.streak === 1 ? 'day' : 'days'}</small>`;
+  $('#sStreakFoot').textContent = s.streak ? 'Keep it going' : 'Dictate today to start one';
+  drawChart(s.days);
+  $('#recent').innerHTML = o.recent.length ? o.recent.map(itemHTML).join('') :
+    '<div class="empty">Your dictations will show up here.</div>';
+  bindItems($('#recent'));
+  const max = Math.max(1, ...s.top_apps.map(a => a.words));
+  $('#topApps').innerHTML = s.top_apps.length ? s.top_apps.map(a => `
+    <div class="row" style="display:block"><div style="display:flex;justify-content:space-between">
+      <span>${esc(a.app)}</span><span class="muted">${fmt(a.words)} words</span></div>
+      <div class="bar-bg"><div class="bar-fg" style="width:${(a.words / max * 100).toFixed(1)}%"></div></div></div>`).join('')
+    : '<div class="empty">No apps yet.</div>';
+}
+
+function drawChart(days) {
+  const el = $('#chart'), tip = $('#tip');
+  el.querySelector('svg')?.remove();
+  const W = el.clientWidth || 800, H = 170, padL = 34, padB = 22, padT = 6;
+  const max = Math.max(10, ...days.map(d => d.words));
+  const step = Math.pow(10, Math.floor(Math.log10(max)));
+  const nice = Math.ceil(max / step) * step;
+  const iw = W - padL, ih = H - padB - padT, bw = iw / days.length, gap = 2;
+  const y = v => padT + ih - (v / nice) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Words dictated per day, last 30 days">`;
+  [0, .5, 1].forEach(f => {
+    const v = Math.round(nice * f), yy = y(v);
+    s += `<line class="gridline" x1="${padL}" x2="${W}" y1="${yy}" y2="${yy}"/>`;
+    s += `<text class="axis" x="${padL - 6}" y="${yy + 3.5}" text-anchor="end">${v >= 1000 ? (v / 1000) + 'k' : v}</text>`;
+  });
+  days.forEach((d, i) => {
+    const x = padL + i * bw + gap / 2, w = Math.max(2, bw - gap), h = d.words ? Math.max(3, padT + ih - y(d.words)) : 0;
+    const top = padT + ih - h, r = Math.min(4, w / 2, h);
+    const path = h ? `M${x},${padT + ih} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${padT + ih} Z` : '';
+    s += `<g data-i="${i}"><rect class="hit" x="${padL + i * bw}" y="${padT}" width="${bw}" height="${ih}"/>${path ? `<path class="bar" d="${path}"/>` : ''}</g>`;
+    if (i % 7 === 0 || i === days.length - 1) {
+      const lbl = new Date(d.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' });
+      s += `<text class="axis" x="${padL + i * bw + bw / 2}" y="${H - 5}" text-anchor="middle">${lbl}</text>`;
+    }
+  });
+  s += '</svg>';
+  el.insertAdjacentHTML('afterbegin', s);
+  el.querySelectorAll('g[data-i]').forEach(g => {
+    g.onmouseenter = () => {
+      const i = +g.dataset.i, d = days[i];
+      const lbl = new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      tip.innerHTML = `${lbl} · <b>${fmt(d.words)}</b> words`;
+      const scale = el.clientWidth / W;
+      tip.style.left = ((padL + i * bw + bw / 2) * scale) + 'px';
+      tip.style.top = (Math.min(y(d.words), padT + ih) * (el.clientHeight / H) - 6) + 'px';
+      tip.style.opacity = 1;
+    };
+    g.onmouseleave = () => tip.style.opacity = 0;
+  });
+}
+window.addEventListener('resize', () => { if (state.page === 'home' && state.lastDays) drawChart(state.lastDays); });
+
+// ------------------------------------------------------------------ dictation items
+function itemHTML(d) {
+  const changed = d.raw && d.raw.trim() !== d.text.trim();
+  return `<div class="item" data-id="${d.id}">
+    <div class="time">${timeOf(d.ts)}</div>
+    <div class="body"><div class="text selectable">${esc(d.text)}</div>
+      ${changed ? `<div class="raw selectable"><b>Heard:</b> ${esc(d.raw)}</div>` : ''}
+      <div class="meta">${d.app_name ? `<span>${esc(d.app_name)}</span>` : ''}
+        ${d.mode === 'command' ? '<span class="tag cmd">Command</span>' : ''}
+        <span>${fmt(d.words)} words</span>${d.audio_s ? `<span>${d.audio_s.toFixed(1)}s</span>` : ''}</div></div>
+    <div class="actions">
+      ${changed ? '<button class="ghost" data-act="raw" title="Show what was heard">Original</button>' : ''}
+      <button class="ghost" data-act="copy" title="Copy">${ICON_COPY}</button>
+      <button class="ghost danger" data-act="del" title="Delete">Delete</button></div></div>`;
+}
+function bindItems(root) {
+  root.querySelectorAll('.item').forEach(it => {
+    const id = +it.dataset.id;
+    it.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+      if (b.dataset.act === 'raw') it.classList.toggle('showraw');
+      if (b.dataset.act === 'copy') { await api('copy', { text: it.querySelector('.text').textContent }); b.innerHTML = 'Copied'; setTimeout(() => b.innerHTML = ICON_COPY, 1200); }
+      if (b.dataset.act === 'del') { await api('delete_dictation', { id }); it.remove(); }
+    });
+  });
+}
+
+// ------------------------------------------------------------------ history
+let hist = { items: [], done: false };
+async function loadHistory(reset) {
+  if (reset) hist = { items: [], done: false };
+  const before = hist.items.length ? hist.items[hist.items.length - 1].id : null;
+  const rows = await api('history', { query: $('#q').value.trim(), before_id: before });
+  hist.items.push(...rows); hist.done = rows.length < 50;
+  renderHistory();
+}
+function renderHistory() {
+  if (!hist.items.length) {
+    $('#historyList').innerHTML = `<div class="empty">${$('#q').value ? 'No matches.' : 'Nothing here yet. Hold your shortcut and say something.'}</div>`;
+    $('#more').style.display = 'none'; return;
+  }
+  let html = '', last = '';
+  hist.items.forEach(d => {
+    const day = dayLabel(d.ts);
+    if (day !== last) { html += `${last ? '</div>' : ''}<div class="day">${day}</div><div class="list">`; last = day; }
+    html += itemHTML(d);
+  });
+  $('#historyList').innerHTML = html + '</div>';
+  bindItems($('#historyList'));
+  $('#more').style.display = hist.done ? 'none' : 'inline-block';
+}
+let qTimer; $('#q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => loadHistory(true), 180); };
+$('#more').onclick = () => loadHistory(false);
+$('#clearAll').onclick = e => armButton(e.target, 'Clear history', async () => { await api('clear_history'); loadHistory(true); });
+
+// ------------------------------------------------------------------ dictionary
+async function loadDictionary() {
+  const d = await api('dictionary');
+  $('#words').innerHTML = d.words.length ? d.words.map(w => `<span class="chip">${esc(w.word)}<button data-w="${esc(w.word)}">×</button></span>`).join('')
+    : '<span class="muted">No words yet.</span>';
+  $('#words').querySelectorAll('button').forEach(b => b.onclick = async () => { await api('delete_word', { word: b.dataset.w }); loadDictionary(); });
+  $('#repls').innerHTML = d.replacements.map(r => `<div class="item"><div class="body"><span class="muted">${esc(r.heard)}</span> &nbsp;→&nbsp; <b>${esc(r.wanted)}</b></div>
+    <div class="actions"><button class="ghost danger" data-h="${esc(r.heard)}">Delete</button></div></div>`).join('');
+  $('#repls').querySelectorAll('button').forEach(b => b.onclick = async () => { await api('delete_replacement', { heard: b.dataset.h }); loadDictionary(); });
+}
+$('#wordForm').onsubmit = async e => { e.preventDefault(); const v = $('#wordIn').value.trim(); if (!v) return;
+  for (const w of v.split(',')) if (w.trim()) await api('add_word', { word: w.trim() }); $('#wordIn').value = ''; loadDictionary(); };
+$('#replForm').onsubmit = async e => { e.preventDefault(); const h = $('#heardIn').value.trim(), w = $('#wantedIn').value.trim(); if (!h || !w) return;
+  await api('set_replacement', { heard: h, wanted: w }); $('#heardIn').value = $('#wantedIn').value = ''; loadDictionary(); };
+
+// ------------------------------------------------------------------ snippets
+let editingSnip = null;
+async function loadSnippets() {
+  const rows = await api('snippets');
+  $('#snips').innerHTML = rows.length ? rows.map(r => `<div class="item"><div class="snip" style="flex:1">
+      <div class="trigger">“${esc(r.trigger)}”<div class="muted" style="font-weight:400;font-size:12px">used ${r.uses}×</div></div>
+      <div class="exp selectable">${esc(r.expansion)}</div>
+      <div class="actions"><button class="ghost" data-e="${esc(r.trigger)}">Edit</button><button class="ghost danger" data-d="${esc(r.trigger)}">Delete</button></div></div></div>`).join('')
+    : '<div class="empty">No snippets yet.</div>';
+  $('#snips').querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await api('delete_snippet', { trigger: b.dataset.d }); loadSnippets(); });
+  $('#snips').querySelectorAll('[data-e]').forEach(b => b.onclick = () => {
+    const r = rows.find(x => x.trigger === b.dataset.e); editingSnip = r.trigger;
+    $('#snipTrigger').value = r.trigger; $('#snipExp').value = r.expansion; $('#snipSave').textContent = 'Save'; $('#snipTrigger').focus();
+  });
+}
+$('#snipForm').onsubmit = async e => { e.preventDefault();
+  const t = $('#snipTrigger').value.trim(), x = $('#snipExp').value; if (!t || !x.trim()) return;
+  await api('set_snippet', { trigger: t, expansion: x, old_trigger: editingSnip });
+  editingSnip = null; $('#snipTrigger').value = $('#snipExp').value = ''; $('#snipSave').textContent = 'Add'; loadSnippets(); };
+
+// ------------------------------------------------------------------ style
+const STYLE_META = { default: ['Default', 'Everything else'], casual: ['Casual', 'Messages, Slack, Discord'],
+  formal: ['Formal', 'Email and documents'], code: ['Code', 'Editors and terminals'] };
+async function loadStyle() {
+  const s = await api('styles');
+  $('#styleCards').innerHTML = Object.keys(STYLE_META).map(k => `<div class="card style-card">
+      <div class="chart-head"><h2 style="margin:0">${STYLE_META[k][0]}</h2><span class="saved" id="saved-${k}">Saved</span></div>
+      <div class="badge">${STYLE_META[k][1]}</div>
+      <textarea data-style="${k}">${esc(s.prompts[k] || '')}</textarea></div>`).join('');
+  $('#styleCards').querySelectorAll('textarea').forEach(t => t.onchange = async () => {
+    await api('set_style_prompt', { style: t.dataset.style, text: t.value });
+    const el = $('#saved-' + t.dataset.style); el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1400);
+  });
+  $('#appStyles').innerHTML = s.apps.length ? s.apps.map(a => `<div class="setting"><div class="what"><b>${esc(a.app_name || a.bundle_id)}</b><span>${esc(a.bundle_id)}</span></div>
+      <div class="ctl"><select data-b="${esc(a.bundle_id)}" style="width:160px">${Object.keys(STYLE_META).map(k => `<option value="${k}" ${a.style === k ? 'selected' : ''}>${STYLE_META[k][0]}</option>`).join('')}</select></div></div>`).join('')
+    : '<div class="empty">Dictate into a few apps and they\'ll appear here.</div>';
+  $('#appStyles').querySelectorAll('select').forEach(sel => sel.onchange = () => api('set_app_style', { bundle_id: sel.dataset.b, style: sel.value }));
+}
+
+// ------------------------------------------------------------------ settings
+const SHORTCUT_META = {
+  dictate: ['Dictate', 'Hold to talk, release to insert.'],
+  command: ['Command Mode', 'Hold to edit selected text, or to write something new.'],
+  hands_free: ['Hands-free', 'Press once to start, again to stop.'],
+};
+const TOGGLES = [
+  ['ai_cleanup', 'AI cleanup', 'Remove filler words and fix punctuation, formatting and self-corrections.'],
+  ['sounds', 'Sounds', 'Play a soft sound when dictation starts and stops.'],
+  ['show_idle_pill', 'Show pill when idle', 'Keep a small indicator at the bottom of the screen.'],
+  ['add_trailing_space', 'Space after sentences', 'So consecutive dictations flow together.'],
+  ['restore_clipboard', 'Restore clipboard', 'Put back what you had copied after inserting text.'],
+  ['launch_at_login', 'Open at login', 'Start Sayo automatically when you log in.'],
+];
+let recording = null;
+async function loadSettings() {
+  const s = await api('settings');
+  $('#shortcuts').innerHTML = Object.keys(SHORTCUT_META).map(k => `<div class="setting"><div class="what"><b>${SHORTCUT_META[k][0]}</b><span>${SHORTCUT_META[k][1]}</span></div>
+      <div class="ctl"><kbd style="font-size:13px;padding:3px 10px">${esc(s.shortcuts[k]?.label || 'Not set')}</kbd>
+      <button data-rec="${k}">Change</button>${k !== 'dictate' && s.shortcuts[k] ? `<button class="ghost" data-clear="${k}">Clear</button>` : ''}</div></div>`).join('');
+  $('#shortcuts').querySelectorAll('[data-rec]').forEach(b => b.onclick = async () => {
+    if (recording) { await api('cancel_record'); recording = null; return loadSettings(); }
+    recording = b.dataset.rec; b.classList.add('recording'); b.textContent = 'Press shortcut… (Esc to cancel)';
+    await api('record_shortcut', { name: recording });
+  });
+  $('#shortcuts').querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => { await api('clear_shortcut', { name: b.dataset.clear }); loadSettings(); });
+
+  $('#toggles').innerHTML = TOGGLES.map(([k, t, d]) => `<div class="setting"><div class="what"><b>${t}</b><span>${d}</span></div>
+      <label class="switch"><input type="checkbox" data-k="${k}" ${s.values[k] ? 'checked' : ''}><span></span></label></div>`).join('');
+  $('#toggles').querySelectorAll('input').forEach(i => i.onchange = () => api('set_setting', { key: i.dataset.k, value: i.checked }));
+
+  const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(JSON.stringify(v))}" ${JSON.stringify(v) === JSON.stringify(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('#mic').innerHTML = opt([[null, 'System default'], ...s.mics.map(m => [m, m])], s.values.input_device);
+  $('#lang').innerHTML = opt(s.languages, s.values.language);
+  $('#whisperModel').innerHTML = opt(s.whisper_models, s.values.whisper_model);
+  $('#llmModel').innerHTML = opt(s.llm_models, s.values.llm_model);
+  [['#mic', 'input_device'], ['#lang', 'language'], ['#whisperModel', 'whisper_model'], ['#llmModel', 'llm_model']]
+    .forEach(([sel, key]) => $(sel).onchange = () => api('set_setting', { key, value: JSON.parse($(sel).value) }));
+
+  $('#axStatus').textContent = s.accessibility ? 'Granted ✓' : 'Not granted';
+  $('#axStatus').style.color = s.accessibility ? 'var(--ok)' : 'var(--danger)';
+  $('#dbPath').textContent = s.db_path;
+}
+on('shortcut_recorded', async p => {
+  recording = null;
+  if (state.page === 'settings') await loadSettings();
+  if (p && p.error) toast(p.error);
+});
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast';
+    t.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:12.5px;transition:opacity .2s;max-width:520px;text-align:center';
+    document.body.appendChild(t); }
+  t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h); t._h = setTimeout(() => t.style.opacity = 0, 3500);
+}
+$('#openAx').onclick = () => api('open_accessibility');
+$('#openData').onclick = () => api('reveal_data');
+$('#openLogs').onclick = () => api('open_logs');
+
+// ------------------------------------------------------------------ live updates
+on('dictation', () => { if (state.page === 'home') loadHome(); if (state.page === 'history' && !$('#q').value) loadHistory(true); });
+on('refresh', () => go(state.page));
+on('navigate', p => go(p.page));
+
+// keep last days for resize redraw
+const _draw = drawChart; drawChart = days => { state.lastDays = days; _draw(days); };
+
+api('ready').then(() => go('home'));
+</script>
+</body>
+</html>

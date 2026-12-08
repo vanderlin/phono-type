@@ -1,0 +1,24 @@
+[project]
+name = "sayo"
+version = "0.1.0"
+description = "Local hold-to-talk dictation for macOS (Whisper + LLM cleanup, fully offline)"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "mlx-whisper>=0.4.2",
+  "mlx-lm>=0.20",
+  "sounddevice>=0.5",
+  "numpy",
+  "rumps>=0.4",
+  "pyobjc-framework-Quartz",
+  "pyobjc-framework-Cocoa",
+  "pyobjc-framework-ApplicationServices",
+  "pyobjc-framework-webkit>=13.1",
+  "pyobjc-framework-servicemanagement>=13.1",
+]
+
+[project.scripts]
+sayo = "sayo.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
