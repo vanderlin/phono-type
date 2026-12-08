@@ -230,6 +230,16 @@ class Sayo(rumps.App):
                         freed = models.delete(job[1])
                         print(f"[sayo] deleted {job[1]} ({freed / 1e9:.1f} GB)")
                         on_main(self.dashboard.emit, "models_changed", {})
+                elif job[0] == "cleanup":
+                    in_use = (self.cfg.get("whisper_model"), self.cfg.get("llm_model"))
+                    freed = 0
+                    for m in models.CATALOG:
+                        if (models.downloadable(m["id"]) and m["id"] not in in_use
+                                and m["id"] not in self.downloads.active and models.disk_size(m["id"])):
+                            freed += models.delete(m["id"])
+                    freed += models.sweep()
+                    print(f"[sayo] cleanup freed {freed / 1e9:.1f} GB")
+                    on_main(self.dashboard.emit, "models_changed", {"freed": freed})
                 elif job[0] == "unload":
                     if self.engine.ready and self.session is None:
                         self.engine.unload()
@@ -546,8 +556,9 @@ class Sayo(rumps.App):
                         "pending": m["id"] in self.pending_switch.values(),
                         "downloading": {"done": dl["done"], "total": dl["total"]} if dl else None})
         total = sum(m["disk_bytes"] for m in out)
+        unused = sum(m["disk_bytes"] for m in out if not m["in_use"] and not m["downloading"])
         return {"models": out, "total_bytes": total, "folder": str(models.MODELS_DIR),
-                "loaded": self.engine.ready, "openai_model": self.cfg.get("openai_model"),
+                "loaded": self.engine.ready, "unused_bytes": unused, "openai_model": self.cfg.get("openai_model"),
                 "keys": {p: keys.masked(p) for p in keys.PROVIDERS}}
 
     def api_set_key(self, provider, key):
@@ -571,6 +582,9 @@ class Sayo(rumps.App):
         if id in (self.cfg.get("whisper_model"), self.cfg.get("llm_model")):
             raise ValueError("That model is in use. Switch to another one first.")
         self.jobs.put(("delete", id))
+
+    def api_cleanup_models(self):
+        self.jobs.put(("cleanup",))
 
     def api_free_memory(self):
         self.jobs.put(("unload",))

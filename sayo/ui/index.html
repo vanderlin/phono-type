@@ -325,7 +325,7 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
       <div class="setting"><div class="what"><b>Delete old models</b><span>When you switch, remove the one you stopped using.</span></div>
         <label class="switch"><input type="checkbox" id="autoDelete"><span></span></label></div>
       <div class="setting"><div class="what"><b>On disk</b><span id="modelsDisk"></span></div>
-        <div class="ctl"><button id="openModels">Show in Finder</button></div></div>
+        <div class="ctl"><button id="cleanModels">Clean up</button><button class="ghost" id="openModels">Show in Finder</button></div></div>
     </div>
     <div class="card section">
       <h2>Memory</h2>
@@ -661,7 +661,12 @@ async function loadModels() {
   };
   $('#speechModels').innerHTML = r.models.filter(m => m.kind === 'speech').map(row).join('');
   $('#cleanupModels').innerHTML = r.models.filter(m => m.kind === 'cleanup').map(row).join('');
-  $('#modelsDisk').textContent = `${gb(r.total_bytes)} in ${r.folder}`;
+  $('#modelsDisk').textContent = `${gb(r.total_bytes)} in ${r.folder}` +
+    (r.unused_bytes ? ` · ${gb(r.unused_bytes)} in models you aren't using` : ' · nothing unused');
+  const cb = $('#cleanModels');
+  delete cb.dataset.confirm;
+  cb.disabled = !r.unused_bytes;
+  cb.textContent = r.unused_bytes ? `Clean up ${gb(r.unused_bytes)}` : 'Clean up';
   $('#keyClaudeIn').placeholder = r.keys.claude ? `Saved (${r.keys.claude}) — paste to replace` : 'sk-ant-…';
   $('#keyOpenaiIn').placeholder = r.keys.openai ? `Saved (${r.keys.openai}) — paste to replace` : 'sk-…';
   if (document.activeElement !== $('#openaiModel')) $('#openaiModel').value = r.openai_model || '';
@@ -681,7 +686,16 @@ on('model_progress', p => {
   el.querySelector('.mprog div').style.width = pct + '%';
   el.querySelector('[data-pct]').textContent = `${pct}% · ${gb(p.done)} of ${gb(p.total)}`;
 });
-on('models_changed', () => { if (state.page === 'settings') loadModels(); });
+on('models_changed', p => {
+  if (p && p.freed !== undefined) toast(p.freed ? `Freed ${gb(p.freed)}` : 'Nothing to clean up');
+  if (state.page === 'settings') loadModels();
+});
+$('#cleanModels').onclick = async () => {
+  const b = $('#cleanModels');
+  if (!b.dataset.confirm) { b.dataset.confirm = 1; b.textContent = 'Delete unused models?'; return; }
+  b.disabled = true; b.textContent = 'Cleaning up…';
+  await api('cleanup_models');
+};
 $('#openModels').onclick = () => api('reveal_models');
 document.querySelectorAll('[data-savekey]').forEach(b => b.onclick = async () => {
   const inp = b.dataset.savekey === 'claude' ? $('#keyClaudeIn') : $('#keyOpenaiIn');
