@@ -47,7 +47,7 @@ Everything is stored in a small SQLite database at `~/Library/Application Suppor
 Requires an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), and the Xcode command line tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/vanderlin/sayo.git ~/sayo
+git clone https://github.com/vanderlin/phono-type.git ~/sayo
 cd ~/sayo
 uv sync --python 3.12
 ./packaging/build_app.sh     # creates ~/Applications/Phono Type.app
