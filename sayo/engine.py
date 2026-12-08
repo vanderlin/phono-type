@@ -50,6 +50,24 @@ WHISPER_JUNK = {
 }
 
 
+FILLERS = re.compile(r"\b(?:um+|uh+|erm+|er|ah+)\b[,.]?\s*", re.IGNORECASE)
+QUESTION_STARTS = ("what", "why", "how", "when", "where", "who", "which", "can", "could", "would",
+                   "should", "do", "does", "did", "is", "are", "will", "shall", "may")
+
+
+def basic_tidy(text: str) -> str:
+    """The fallback when the model's cleanup is rejected: drop fillers, capitalize the
+    first letter and end with punctuation, without changing any words."""
+    t = re.sub(r"\s{2,}", " ", FILLERS.sub("", text)).strip()
+    if not t:
+        return text
+    t = t[0].upper() + t[1:]
+    t = re.sub(r"\bi\b", "I", t)
+    if t[-1] not in ".!?":
+        t += "?" if t.split()[0].lower() in QUESTION_STARTS else "."
+    return t
+
+
 class MissingModel(Exception):
     def __init__(self, repos):
         super().__init__("Model not downloaded: " + ", ".join(repos))
@@ -165,7 +183,7 @@ class Engine:
         out = "\n".join(line.rstrip() for line in out.splitlines())
         if not self._looks_like_edit(raw, out):
             print(f"[sayo] cleanup rejected, using raw: {out!r}")
-            return raw
+            return basic_tidy(raw)
         return out
 
     @staticmethod

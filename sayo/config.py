@@ -22,7 +22,7 @@ DEFAULTS = {
         "hands_free": None,                                             # optional toggle key
     },
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
-    "llm_model": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+    "llm_model": "mlx-community/Qwen3.5-4B-MLX-4bit",  # light; 30B is an option in Settings
     "language": None,  # None = auto-detect
     "ai_cleanup": True,
     "sounds": True,
@@ -32,7 +32,7 @@ DEFAULTS = {
     "min_hold_seconds": 0.25,
     "double_tap_seconds": 0.35,
     "input_device": None,
-    "unload_after_minutes": 15,   # free model memory after this long unused; 0 = never
+    "unload_after_minutes": 5,    # free model memory after this long unused; 0 = never
     "auto_delete_models": True,   # delete the previous model when switching
     "typing_wpm": 40,  # baseline for "time saved"
     "styles": {

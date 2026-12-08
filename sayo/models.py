@@ -25,15 +25,15 @@ CATALOG = [
      "note": "Slower; slightly more accurate on hard audio.", "size_gb": 3.1, "ram_gb": 4},
 
     {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit", "kind": "cleanup", "name": "Qwen3 4B",
-     "note": "Light. Runs on any Apple Silicon Mac with 8 GB or more.", "size_gb": 2.3, "ram_gb": 3},
+     "note": "Light. Older than Qwen3.5 4B; a little more likely to answer instead of edit.", "size_gb": 2.3, "ram_gb": 3},
     {"id": "mlx-community/Qwen3.5-4B-MLX-4bit", "kind": "cleanup", "name": "Qwen3.5 4B",
-     "note": "Newer small model; strong at grammar-only edits.", "size_gb": 3.1, "ram_gb": 4},
+     "note": "Recommended. Small, fast and the best of the light models in our tests.", "size_gb": 3.1, "ram_gb": 4},
     {"id": "mlx-community/gemma-4-e4b-it-4bit", "kind": "cleanup", "name": "Gemma 4 E4B",
      "note": "Google's small model; good recall on fixes.", "size_gb": 5.2, "ram_gb": 6},
     {"id": "mlx-community/Qwen3-8B-4bit", "kind": "cleanup", "name": "Qwen3 8B",
      "note": "Middle ground for 16 GB Macs.", "size_gb": 4.6, "ram_gb": 6},
     {"id": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "kind": "cleanup", "name": "Qwen3 30B",
-     "note": "Best quality. Needs a Mac with 32 GB or more.", "size_gb": 17.2, "ram_gb": 18},
+     "note": "Best quality, heavy: holds about 18 GB of memory. Needs 32 GB or more.", "size_gb": 17.2, "ram_gb": 18},
 ]
 BY_ID = {m["id"]: m for m in CATALOG}
 
