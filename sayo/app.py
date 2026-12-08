@@ -1,4 +1,4 @@
-"""Sayo — local hold-to-talk dictation for macOS. Menu bar app + dashboard."""
+"""Phono Type (formerly Sayo) — local hold-to-talk dictation for macOS. Menu bar app + dashboard."""
 import os
 import plistlib
 import queue
@@ -447,7 +447,7 @@ class Sayo(rumps.App):
         if session is None:
             return
         if len(audio) > 16000 * 0.5 and not np.any(audio):
-            on_main(self._flash_error, "Mic is silent — allow Microphone access for Sayo", session)
+            on_main(self._flash_error, f"Mic is silent — allow Microphone access for {config.APP_NAME}", session)
             return
         if is_silent(audio):
             on_main(self._back_to_idle)
@@ -777,8 +777,8 @@ class Sayo(rumps.App):
         self.api_fix("accessibility")
 
     def api_fix(self, fix=None):
-        """Ask macOS for the missing permission (its own prompt adds Sayo to the list) and
-        open the matching System Settings page, with Sayo in front so it is easy to find."""
+        """Ask macOS for the missing permission (its own prompt adds the app to the list) and
+        open the matching System Settings page, with the app in front so it is easy to find."""
         fix = fix or self.status.get("fix") or "accessibility"
         if fix == "accessibility":
             system.accessibility_trusted(prompt=True)
@@ -875,7 +875,10 @@ def _use_real_python_for_children():
 
 def main():
     global _APP
+    config.migrate_from_sayo()
     _lock = _single_instance_or_exit()  # noqa: F841
+    if not config.MAS and LOGIN_AGENT.exists():
+        set_launch_at_login(True)  # rewrite: it may still point at the old Sayo.app
     _use_real_python_for_children()
     NSApplication.sharedApplication().setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     _APP = Sayo(background="--background" in sys.argv)

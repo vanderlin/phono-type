@@ -2,9 +2,10 @@
 import os
 from pathlib import Path
 
-APP_NAME = "Sayo"  # folder names (Application Support, Logs) and the Keychain service
-# The name people see: menus, window titles, notifications. The App Store build is "Phono Type".
-DISPLAY_NAME = os.environ.get("SAYO_DISPLAY_NAME") or APP_NAME
+APP_NAME = "Phono Type"  # what people see; also the folder names and the Keychain service
+DISPLAY_NAME = APP_NAME
+# The app was called Sayo until 2026-12; migrate_from_sayo() moves its data over once.
+OLD_NAME = "Sayo"
 # The launcher passes the real bundle id; local.sayo.dictation is the direct-download build.
 BUNDLE_ID = os.environ.get("SAYO_BUNDLE_ID") or "local.sayo.dictation"
 
@@ -22,6 +23,7 @@ if MAS:
     os.environ.setdefault("HF_HOME", str(MODELS_DIR))
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 DB_PATH = APP_DIR / "sayo.db"
+OLD_APP_DIR = Path.home() / "Library" / "Application Support" / OLD_NAME
 LEGACY_DIR = Path.home() / "Library" / "Application Support" / "VTT"
 # Database from when the app was called Utter; copied over on first launch as Sayo.
 PREVIOUS_DB = Path.home() / "Library" / "Application Support" / "Utter" / "utter.db"
@@ -97,3 +99,29 @@ def style_for(cfg: dict, bundle_id: str | None) -> str:
             if pattern == bundle_id:
                 return style
     return "default"
+
+
+def migrate_from_sayo() -> bool:
+    """One-time move of ~/Library/Application Support/Sayo (database, models, settings) to
+    the Phono Type folder. A rename on the same disk: instant, nothing re-downloads.
+    In the App Sandbox home is the app's container, so this only ever moves the
+    container's own Sayo folder (left by earlier TestFlight builds), never the
+    direct-download app's data. Skipped while an old Sayo copy is still running."""
+    import fcntl
+
+    if APP_DIR.exists() or not OLD_APP_DIR.is_dir():
+        return False
+    lock = OLD_APP_DIR / "app.lock"
+    if lock.exists():
+        fd = os.open(str(lock), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # held => Sayo is running
+        except OSError:
+            print("[sayo] Sayo is still running; not moving its data yet")
+            return False
+        finally:
+            os.close(fd)
+    APP_DIR.parent.mkdir(parents=True, exist_ok=True)
+    OLD_APP_DIR.rename(APP_DIR)
+    print(f"[sayo] moved {OLD_APP_DIR} to {APP_DIR}")
+    return True

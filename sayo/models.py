@@ -1,6 +1,6 @@
 """The models Sayo can use, where they live on disk, and downloading / deleting them.
 
-Sayo keeps its models in its own folder (~/Library/Application Support/Sayo/models), so
+Sayo keeps its models in its own folder (~/Library/Application Support/Phono Type/models), so
 switching models can delete the old one without touching models other apps keep in the
 shared Hugging Face cache. Once a model is on disk it loads with no network access.
 """
@@ -33,7 +33,7 @@ CATALOG = [
      "name": "Parakeet v3", "note": "NVIDIA's model. Very fast; 25 European languages. Ignores the dictionary.",
      "size_gb": 2.5, "ram_gb": 2},
     {"id": "apple:speech", "kind": "speech", "provider": "apple", "name": "Apple on-device",
-     "note": "Built into macOS. Nothing to download; runs outside Sayo's memory.", "size_gb": 0, "ram_gb": 0},
+     "note": "Built into macOS. Nothing to download; runs outside the app's memory.", "size_gb": 0, "ram_gb": 0},
 
     {"id": "mlx-community/Qwen3-4B-Instruct-2507-4bit", "kind": "cleanup", "provider": "mlx", "name": "Qwen3 4B",
      "note": "Light. Older than Qwen3.5 4B; a little more likely to answer instead of edit.", "size_gb": 2.3, "ram_gb": 3},

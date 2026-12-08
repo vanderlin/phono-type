@@ -17,7 +17,7 @@
 # The direct-download build is still packaging/build_app.sh.
 set -euo pipefail
 
-NAME="${DISPLAY_NAME:-Phono Type}"   # bundle, menu and store name; the code stays "sayo"
+NAME="Phono Type"   # bundle, menu and store name; the code stays "sayo"
 EXE="PhonoType"
 BUNDLE_ID="${BUNDLE_ID:-local.sayo.dictation.mas}"
 VERSION="${VERSION:-0.2}"
@@ -76,8 +76,6 @@ chmod -R u+w,go-w "$PYDST"
 
 echo "==> App code"
 rsync -a --delete --exclude __pycache__ "$PROJECT/sayo" "$C/Resources/app/"
-# The dashboard's visible name (the Python side gets SAYO_DISPLAY_NAME from the launcher).
-sed -i '' "s/Sayo/$NAME/g" "$C/Resources/app/sayo/ui/index.html"
 
 echo "==> Precompile (unchecked-hash .pyc: valid regardless of file times, never rewritten)"
 "$PY" -I -m compileall -q -j0 --invalidation-mode unchecked-hash "$PYDST/lib" "$C/Resources/app" >/dev/null || true
@@ -85,7 +83,7 @@ echo "==> Precompile (unchecked-hash .pyc: valid regardless of file times, never
 echo "==> Launchers"
 CFLAGS=(-O2 -arch arm64 -mmacosx-version-min=14.0 -I"$PYHOME/include/python$PYVER"
         -L"$C/Frameworks" -lpython$PYVER -Wl,-rpath,@executable_path/../Frameworks
-        -DBUNDLED -DBUNDLE_ID="\"$BUNDLE_ID\"" -DDISPLAY_NAME="\"$NAME\"")
+        -DBUNDLED -DBUNDLE_ID="\"$BUNDLE_ID\"")
 clang "${CFLAGS[@]}" -o "$C/MacOS/$EXE" "$PROJECT/packaging/launcher.c"
 clang "${CFLAGS[@]}" -DINTERPRETER_ONLY -o "$C/Helpers/sayo-python" "$PROJECT/packaging/launcher.c"
 

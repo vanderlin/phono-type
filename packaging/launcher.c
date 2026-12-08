@@ -1,4 +1,4 @@
-/* Sayo.app main executable: embeds Python and runs sayo.app in-process,
+/* Phono Type.app main executable: embeds Python and runs sayo.app in-process,
  * so macOS sees one real app (its own name, icon, Dock tile and permissions).
  *
  * Two builds:
@@ -31,7 +31,7 @@ static void open_log(void) {
     /* In the App Sandbox HOME is the app's container, so this stays inside it. */
     const char *home = getenv("HOME");
     char logdir[1024], logpath[1100];
-    snprintf(logdir, sizeof logdir, "%s/Library/Logs/Sayo", home ? home : "/tmp");
+    snprintf(logdir, sizeof logdir, "%s/Library/Logs/Phono Type", home ? home : "/tmp");
     mkdir(logdir, 0755);
     snprintf(logpath, sizeof logpath, "%s/sayo.log", logdir);
     if (!isatty(STDOUT_FILENO)) {
@@ -97,16 +97,13 @@ int main(int argc, char **argv) {
     const char *h = getenv("HOME");
     if (h) {
         char models[PATH_MAX];
-        snprintf(models, sizeof models, "%s/Library/Application Support/Sayo/models", h);
+        snprintf(models, sizeof models, "%s/Library/Application Support/Phono Type/models", h);
         setenv("HF_HOME", models, 0);
     }
     setenv("HF_HUB_DISABLE_TELEMETRY", "1", 1);
     setenv("SAYO_APPLE_HELPER", apple, 1);  /* precompiled: the sandbox can't run swiftc */
 #ifdef BUNDLE_ID
     setenv("SAYO_BUNDLE_ID", BUNDLE_ID, 1);
-#endif
-#ifdef DISPLAY_NAME
-    setenv("SAYO_DISPLAY_NAME", DISPLAY_NAME, 1);
 #endif
 
 #ifdef INTERPRETER_ONLY
