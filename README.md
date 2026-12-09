@@ -157,7 +157,3 @@ Logs: `~/Library/Logs/Phono Type/sayo.log`.
 | `Store.swift` | SQLite history, dictionary, snippets and settings |
 | `Keys.swift` | API keys in the Keychain |
 | `Brand.swift` | The icon, drawn in code |
-
-### The earlier Python version
-
-Phono Type started as a Python app (the `sayo/` package, `packaging/`, `tests/`). It is retired, but still in the repo: the Swift build uses its dashboard page (`sayo/ui/index.html`), and the Python tests describe the text rules the Swift code follows. The Mac App Store notes in [docs/app-store.md](docs/app-store.md) were written for the Python build. [docs/swift-plan.md](docs/swift-plan.md) explains the move to Swift.
