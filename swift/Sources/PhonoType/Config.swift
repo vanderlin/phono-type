@@ -9,9 +9,16 @@ enum Config {
     static let mas: Bool = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
 
     static let home = FileManager.default.homeDirectoryForCurrentUser
-    static let appDir = home.appendingPathComponent("Library/Application Support/\(appName)")
-    static let logDir = home.appendingPathComponent("Library/Logs/\(appName)")
-    static let modelsDir = appDir.appendingPathComponent("models")
+    static let env = ProcessInfo.processInfo.environment
+    /// Test runs against a copy of the data: no system prompts, no migration.
+    static let testing = env["PHONO_APP_DIR"] != nil
+    /// PHONO_APP_DIR points the app at another data folder (tests against a copy of the DB).
+    static let appDir = env["PHONO_APP_DIR"].map { URL(fileURLWithPath: $0) }
+        ?? home.appendingPathComponent("Library/Application Support/\(appName)")
+    static let logDir = env["PHONO_APP_DIR"].map { URL(fileURLWithPath: $0) }
+        ?? home.appendingPathComponent("Library/Logs/\(appName)")
+    static let modelsDir = env["PHONO_MODELS_DIR"].map { URL(fileURLWithPath: $0) }
+        ?? home.appendingPathComponent("Library/Application Support/\(appName)/models")
     static let dbPath = appDir.appendingPathComponent("sayo.db")
     static let oldAppDir = home.appendingPathComponent("Library/Application Support/\(oldName)")
     static let logPath = logDir.appendingPathComponent("sayo.log")
@@ -142,6 +149,8 @@ func log(_ s: String) {
 enum JSON {
     static func encode(_ v: Any) -> String {
         if v is NSNull { return "null" }
+        // An invalid value raises an Objective-C exception (a crash), so check first.
+        guard JSONSerialization.isValidJSONObject([v]) else { log("JSON: can't encode \(type(of: v))"); return "null" }
         if let d = try? JSONSerialization.data(
             withJSONObject: v, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) {
             return String(data: d, encoding: .utf8)!

@@ -131,8 +131,8 @@ final class AppState: NSObject, NSMenuDelegate {
             self?.store.setSetting("pill_position", p ?? NSNull())
             self?.cfg["pill_position"] = p ?? NSNull()
         }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
-        installHotkey(prompt: true)
+        if !Config.testing { UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in } }
+        installHotkey(prompt: !Config.testing)
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.checkIdle() }
         jobs.yield(.load)
         let firstRun = (asInt(store.stats()["dictations"]) ?? 0) < 3
@@ -486,6 +486,7 @@ final class AppState: NSObject, NSMenuDelegate {
 
     func showNotice(_ message: String) {
         log("notice: \(message)")
+        if Config.testing { return }
         let c = UNMutableNotificationContent()
         c.title = Config.appName
         c.body = message

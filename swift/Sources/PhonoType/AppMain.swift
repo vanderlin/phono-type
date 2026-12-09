@@ -34,9 +34,10 @@ enum AppMain {
 
     static func run() {
         redirectLogs()
-        Config.migrateFromSayo()
+        let testing = Config.env["PHONO_APP_DIR"] != nil
+        if !testing { Config.migrateFromSayo() }
         singleInstanceOrExit()
-        if !Config.mas && FileManager.default.fileExists(atPath: AppState.loginAgent.path) {
+        if !testing && !Config.mas && FileManager.default.fileExists(atPath: AppState.loginAgent.path) {
             AppState.setLaunchAtLogin(true)  // rewrite: it may point at the Python build
         }
         let app = NSApplication.shared

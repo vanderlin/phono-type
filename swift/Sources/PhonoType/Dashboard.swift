@@ -46,6 +46,14 @@ final class Dashboard: NSObject, WKScriptMessageHandler, NSWindowDelegate {
 
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(WeakHandler(self), name: "api")
+        // Page errors go to the app log.
+        let hook = """
+        (function(){ const post = m => window.webkit.messageHandlers.api.postMessage(JSON.stringify({id: null, method: '__log', args: {m: String(m)}}));
+          window.addEventListener('error', e => post('error: ' + e.message + ' @' + e.lineno));
+          window.addEventListener('unhandledrejection', e => post('rejection: ' + (e.reason && e.reason.message || e.reason)));
+          const ce = console.error; console.error = (...a) => { post('console: ' + a.join(' ')); ce(...a); }; })();
+        """
+        cfg.userContentController.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let content = w.contentView!
         let wv = WKWebView(frame: content.bounds, configuration: cfg)
         wv.autoresizingMask = [.width, .height]
@@ -73,13 +81,35 @@ final class Dashboard: NSObject, WKScriptMessageHandler, NSWindowDelegate {
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? String, let msg = JSON.decode(body) as? [String: Any] else { return }
         let id = msg["id"], method = msg["method"] as? String ?? "", args = msg["args"] as? [String: Any] ?? [:]
-        if method == "ready" { ready = true }
+        if method == "__log" { log("dashboard \((args["m"] as? String) ?? "")"); return }
+        if method == "ready" {
+            ready = true
+            if let dir = Config.env["PHONO_SNAPSHOTS"] { snapshotPages(to: dir) }
+        }
         do {
             reply(id, try handler(method, args) ?? NSNull(), nil)
         } catch {
             log("api \(method) failed: \(error.localizedDescription)")
             reply(id, NSNull(), error.localizedDescription)
         }
+    }
+
+    /// Test hook: render every page to PNG (PHONO_SNAPSHOTS=<dir>).
+    private func snapshotPages(to dir: String) {
+        let pages = ["home", "history", "dictionary", "snippets", "style", "settings"]
+        func step(_ i: Int) {
+            guard i < pages.count else { log("snapshots done"); return }
+            emit("navigate", ["page": pages[i]])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                self.webview?.takeSnapshot(with: nil) { img, _ in
+                    if let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(pages[i]).png"))
+                    }
+                    step(i + 1)
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { step(0) }
     }
 
     private func js(_ code: String) { webview?.evaluateJavaScript(code, completionHandler: nil) }
