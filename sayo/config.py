@@ -45,6 +45,7 @@ DEFAULTS = {
     "ai_cleanup": True,
     "sounds": True,
     "show_idle_pill": True,
+    "pill_position": None,       # None = bottom centre; see Overlay._frame
     "add_trailing_space": True,
     "restore_clipboard": True,
     # Post ⌘V after copying. Off = copy only and tell the user to paste (MAS fallback).

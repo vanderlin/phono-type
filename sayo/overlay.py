@@ -7,12 +7,13 @@ import time
 
 import objc
 from AppKit import (
-    NSBackingStoreBuffered, NSBezierPath, NSColor, NSMakeRect, NSPanel, NSScreen,
+    NSAffineTransform, NSBackingStoreBuffered, NSBezierPath, NSColor, NSEvent, NSEventModifierFlagShift, NSMakeRect, NSPanel, NSScreen,
     NSStatusWindowLevel, NSTimer, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowCollectionBehaviorStationary,
     NSWindowStyleMaskBorderless, NSWindowStyleMaskNonactivatingPanel,
 )
 
+EDGE = 14             # gap between the pill and a screen side
 SIZES = {"idle": (64, 24), "active": (168, 36), "processing": (168, 36)}
 HISTORY = 40          # loudness samples spread along the line, newest at the record
 WHITE = (0.95, 0.95, 0.95)
@@ -79,7 +80,41 @@ class PillView(NSView):
         self.smoothed = [0.0] * HISTORY
         self.angle = 0.0
         self.last = time.monotonic()
+        self.next_check = 0.0
+        self.recenter = None   # set by Overlay: keeps the pill centred when screens change
+        self.on_click = None   # set by Overlay
+        self.on_drop = None    # set by Overlay: the pill was dragged somewhere new
+        self.drag_from = None
+        self.vertical = False
         return self
+
+    def acceptsFirstMouse_(self, _event):
+        return True
+
+    def mouseDown_(self, event):
+        self.drag_from = (NSEvent.mouseLocation(), self.window().frame().origin)
+        self.dragged = False
+
+    def mouseDragged_(self, event):
+        if self.drag_from is None:
+            return
+        (mx, my), (ox, oy) = self.drag_from
+        p = NSEvent.mouseLocation()
+        dx, dy = p.x - mx, p.y - my
+        if not self.dragged and abs(dx) + abs(dy) < 4:
+            return
+        self.dragged = True
+        self.window().setFrameOrigin_((ox + dx, oy + dy))
+
+    def mouseUp_(self, event):
+        if self.drag_from is None:
+            return
+        self.drag_from = None
+        if self.dragged:
+            if self.on_drop is not None:
+                self.on_drop(bool(event.modifierFlags() & NSEventModifierFlagShift))
+        elif self.on_click is not None:
+            self.on_click()
 
     def isFlipped(self):
         return False
@@ -87,6 +122,11 @@ class PillView(NSView):
     def tick_(self, _timer):
         now = time.monotonic()
         dt, self.last = now - self.last, now
+        if self.recenter is not None and now >= self.next_check:
+            # Opening the lid, plugging in a display or moving the Dock changes the
+            # screen under the pill; check once a second rather than only on state change.
+            self.next_check = now + 1.0
+            self.recenter()
         speed = {"listening": 3.2, "locked": 3.2, "command": 3.2, "processing": 9.0}.get(self.state, 0)
         self.angle = (self.angle - speed * dt) % (2 * math.pi)
         if self.state in ("listening", "locked", "command") and self.levels_source is not None:
@@ -99,6 +139,15 @@ class PillView(NSView):
     def drawRect_(self, rect):
         b = self.bounds()
         w, h = b.size.width, b.size.height
+        if self.vertical:
+            # Against the left or right side the pill stands upright: draw the usual
+            # horizontal pill turned a quarter, record at the top, line running down.
+            tf = NSAffineTransform.transform()
+            tf.translateXBy_yBy_(0, h)
+            tf.rotateByDegrees_(-90)
+            tf.concat()
+            w, h = h, w
+            b = NSMakeRect(0, 0, w, h)
         r = h / 2
         NSColor.colorWithCalibratedWhite_alpha_(0.06, 0.94 if self.state != "idle" else 0.78).set()
         NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(b, r, r).fill()
@@ -144,8 +193,10 @@ class PillView(NSView):
 class Overlay:
     """Must be created and driven on the main thread."""
 
-    def __init__(self, levels_source, show_idle=True):
+    def __init__(self, levels_source, show_idle=True, position=None, on_click=None, on_move=None):
         self.show_idle = show_idle
+        self.position = position     # [x, y] of the centre as fractions of the screen; None = bottom centre
+        self.on_move = on_move
         w, h = SIZES["active"]
         self.panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
             NSMakeRect(0, 0, w, h),
@@ -156,7 +207,8 @@ class Overlay:
         p.setBackgroundColor_(NSColor.clearColor())
         p.setHasShadow_(True)
         p.setLevel_(NSStatusWindowLevel)
-        p.setIgnoresMouseEvents_(True)
+        p.setIgnoresMouseEvents_(False)   # click to start/stop, drag to move
+        p.setBecomesKeyOnlyIfNeeded_(True)
         p.setHidesOnDeactivate_(False)
         p.setCollectionBehavior_(
             NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
@@ -164,17 +216,86 @@ class Overlay:
         self.view = PillView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
         self.view.levels_source = levels_source
         p.setContentView_(self.view)
+        self.size_key = "idle"
+        self.view.recenter = self._recenter
+        self.view.on_click = on_click
+        self.view.on_drop = self._dropped
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1 / 60, self.view, "tick:", None, True)
         self.set_state("idle")
 
-    def _place(self, size_key):
+    # Where the pill sits (saved as the "pill_position" setting):
+    #   None                          bottom centre (the default)
+    #   {"edge": side, "t": 0..1}     against a screen side, t along that side
+    #   {"free": [fx, fy]}            anywhere: its centre as fractions of the screen
+    def _vertical(self):
+        pos = self.position
+        return isinstance(pos, dict) and pos.get("edge") in ("left", "right")
+
+    def _frame(self, size_key):
         w, h = SIZES[size_key]
+        if self._vertical():
+            w, h = h, w
         screen = NSScreen.mainScreen() or NSScreen.screens()[0]
         vf = screen.visibleFrame()
-        x = vf.origin.x + (vf.size.width - w) / 2
-        y = vf.origin.y + 14
-        self.panel.setFrame_display_animate_(NSMakeRect(x, y, w, h), True, False)
+        X, Y, W, H = vf.origin.x, vf.origin.y, vf.size.width, vf.size.height
+        pos = self.position or {"edge": "bottom", "t": 0.5}
+        if isinstance(pos, list):          # older saved form
+            pos = {"free": pos}
+        if "free" in pos:
+            cx, cy = X + pos["free"][0] * W, Y + pos["free"][1] * H
+        else:
+            t, edge = pos.get("t", 0.5), pos.get("edge", "bottom")
+            if edge in ("bottom", "top"):
+                cx = X + t * W
+                cy = Y + EDGE + h / 2 if edge == "bottom" else Y + H - EDGE - h / 2
+            else:
+                cy = Y + t * H
+                cx = X + EDGE + w / 2 if edge == "left" else X + W - EDGE - w / 2
+        x = min(max(cx - w / 2, X), X + W - w)
+        y = min(max(cy - h / 2, Y), Y + H - h)
+        return (round(x), round(y), w, h)
+
+    def _dropped(self, free):
+        """Shift-drag drops it anywhere; a plain drag snaps it to the nearest screen side."""
+        screen = NSScreen.mainScreen() or NSScreen.screens()[0]
+        vf = screen.visibleFrame()
+        X, Y, W, H = vf.origin.x, vf.origin.y, vf.size.width, vf.size.height
+        f = self.panel.frame()
+        fx = min(max((f.origin.x + f.size.width / 2 - X) / W, 0.0), 1.0)
+        fy = min(max((f.origin.y + f.size.height / 2 - Y) / H, 0.0), 1.0)
+        if free:
+            self.position = {"free": [round(fx, 4), round(fy, 4)]}
+        else:
+            # distance to each side, in points
+            d = {"left": fx * W, "right": (1 - fx) * W, "bottom": fy * H, "top": (1 - fy) * H}
+            edge = min(d, key=d.get)
+            t = fx if edge in ("bottom", "top") else fy
+            if abs(t - 0.5) < 0.05:        # drifts into the middle of the side
+                t = 0.5
+            t = round(t, 4)
+            self.position = None if (edge == "bottom" and t == 0.5) else {"edge": edge, "t": t}
+        self._set_frame(self._frame(self.size_key), animate=True)
+        if self.on_move is not None:
+            self.on_move(self.position)
+
+    def _place(self, size_key):
+        self.size_key = size_key
+        self._set_frame(self._frame(size_key))
+
+    def _set_frame(self, frame, animate=False):
+        self.view.vertical = self._vertical()
+        self.panel.setFrame_display_animate_(NSMakeRect(*frame), True, animate)
+        self.view.setNeedsDisplay_(True)
+
+    def _recenter(self):
+        if not self.panel.isVisible() or self.view.drag_from is not None:
+            return
+        want = self._frame(self.size_key)
+        f = self.panel.frame()
+        have = (round(f.origin.x), round(f.origin.y), round(f.size.width), round(f.size.height))
+        if have != want:
+            self._set_frame(want)
 
     def set_state(self, state: str):
         self.view.state = state

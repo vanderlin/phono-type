@@ -44,8 +44,11 @@ UNSAFE_BARE_KEYS = set(range(0, 51)) | {36, 48, 49, 51, 53}
 _APP = None
 
 
-def on_main(fn, *args):
-    AppHelper.callAfter(fn, *args)
+def on_main(fn, *args, **kwargs):
+    if kwargs:
+        AppHelper.callAfter(lambda: fn(*args, **kwargs))
+    else:
+        AppHelper.callAfter(fn, *args)
 
 
 def _install_reopen_handler():
@@ -113,7 +116,9 @@ class Sayo(rumps.App):
             self._nsapp.nsstatusitem.button().setTitle_("")
         except Exception:  # noqa: BLE001
             traceback.print_exc()
-        self.overlay = Overlay(self.recorder.levels, self.cfg.get("show_idle_pill", True))
+        self.overlay = Overlay(self.recorder.levels, self.cfg.get("show_idle_pill", True),
+                               position=self.cfg.get("pill_position"),
+                               on_click=self.on_pill_click, on_move=self._pill_moved)
         self._install_hotkey()
         self._idle_timer = rumps.Timer(self._check_idle, 30)
         self._idle_timer.start()
@@ -241,6 +246,18 @@ class Sayo(rumps.App):
             if session is not None:
                 session["stopped"] = True
             return self.recorder.stop()
+
+    def on_pill_click(self):
+        if self.hotkey is not None:
+            self.hotkey.click()
+        elif self.session is None:
+            self.on_start(command=False, locked=True)
+        elif self.session.get("locked"):
+            self.on_stop()
+
+    def _pill_moved(self, position):
+        self.cfg["pill_position"] = position
+        self.store.set_setting("pill_position", position)
 
     def on_lock(self):
         if self.session:

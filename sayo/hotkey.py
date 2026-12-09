@@ -154,6 +154,18 @@ class Hotkey:
             self.state = LOCKED if locked else HOLD
             self.on_start(command=False, locked=locked)
 
+    def click(self):
+        """Clicking the pill: start hands-free when idle, finish when recording."""
+        now = time.monotonic()
+        if self.state == IDLE:
+            self.active, self.hold_key, self.pressed_at = "hands_free", None, now
+            self.state = LOCKED
+            self.on_start(command=False, locked=True)
+        elif self.state == LOCKED:
+            self.state, self.active = IDLE, None
+            self.on_stop()
+        # while a key is held down, the key decides
+
     def _release(self, now):
         name = self.active
         self.state, self.active = IDLE, None
