@@ -148,6 +148,9 @@ final class PillView: NSView {
 /// The panel and its placement. Main thread only.
 final class Overlay {
     static let edge: CGFloat = 14
+    /// Against the left or right side the pill is smaller and sits closer to the wall.
+    static let sideEdge: CGFloat = 4
+    static let sideScale: CGFloat = 0.75
     static let sizes: [String: NSSize] = ["idle": NSSize(width: 64, height: 24), "active": NSSize(width: 168, height: 36),
                                           "processing": NSSize(width: 168, height: 36)]
     let panel: NSPanel
@@ -210,7 +213,9 @@ final class Overlay {
 
     private func frame(_ key: String) -> NSRect {
         var s = Overlay.sizes[key]!
-        if isVertical { s = NSSize(width: s.height, height: s.width) }
+        if isVertical {
+            s = NSSize(width: (s.height * Overlay.sideScale).rounded(), height: (s.width * Overlay.sideScale).rounded())
+        }
         let vf = screenFrame()
         let (X, Y, W, H) = (vf.minX, vf.minY, vf.width, vf.height)
         var cx: CGFloat, cy: CGFloat
@@ -224,7 +229,7 @@ final class Overlay {
                 cy = edge == "bottom" ? Y + Overlay.edge + s.height / 2 : Y + H - Overlay.edge - s.height / 2
             } else {
                 cy = Y + t * H
-                cx = edge == "left" ? X + Overlay.edge + s.width / 2 : X + W - Overlay.edge - s.width / 2
+                cx = edge == "left" ? X + Overlay.sideEdge + s.width / 2 : X + W - Overlay.sideEdge - s.width / 2
             }
         }
         let x = min(max(cx - s.width / 2, X), X + W - s.width)
