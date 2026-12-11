@@ -54,8 +54,15 @@ final class WhisperTranscriber {
                 if r.noSpeechProb > 0.6 { fallback = false }
                 if !fallback { break }
             }
-            if let r = result, !(r.noSpeechProb > 0.6 && r.avgLogprob < -1) {
+            let kept = result.map { !($0.noSpeechProb > 0.6 && $0.avgLogprob < -1) } ?? false
+            if let r = result, kept {
                 texts.append(r.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if contentFrames > WhisperAudio.nFrames, let r = result {
+                // One line per 30 s window of a long dictation, to see where words go missing.
+                log(String(format: "  window %.1f–%.1fs: %d words, no-speech %.2f, logprob %.2f%@",
+                           Double(seek) / 100, Double(end) / 100, r.text.split(separator: " ").count,
+                           r.noSpeechProb, r.avgLogprob, kept ? "" : " — DROPPED as silence"))
             }
             seek = end
         }

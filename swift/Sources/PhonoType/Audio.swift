@@ -139,6 +139,36 @@ final class Recorder {
 }
 
 enum AudioUtil {
+    static let recordingsDir = Config.appDir.appendingPathComponent("recordings")
+    static let keepRecordings = 100
+
+    /// Keep the original audio of each dictation as a 16 kHz WAV (newest 100), so a bad
+    /// transcript can be checked or run again. Returns the file, or nil if it couldn't be written.
+    @discardableResult
+    static func saveRecording(_ a: [Float]) -> URL? {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let url = recordingsDir.appendingPathComponent(df.string(from: Date()) + ".wav")
+        var pcm = Data(capacity: a.count * 2)
+        for v in a {
+            var i = Int16(max(-1, min(1, v)) * 32767).littleEndian
+            withUnsafeBytes(of: &i) { pcm.append(contentsOf: $0) }
+        }
+        func le32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        func le16(_ v: UInt16) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        var d = Data("RIFF".utf8); d += le32(UInt32(36 + pcm.count)); d += Data("WAVEfmt ".utf8)
+        d += le32(16); d += le16(1); d += le16(1); d += le32(16000); d += le32(32000); d += le16(2); d += le16(16)
+        d += Data("data".utf8); d += le32(UInt32(pcm.count)); d += pcm
+        guard (try? d.write(to: url)) != nil else { return nil }
+        if let files = try? fm.contentsOfDirectory(at: recordingsDir, includingPropertiesForKeys: nil)
+            .filter({ $0.pathExtension == "wav" }).sorted(by: { $0.lastPathComponent > $1.lastPathComponent }),
+           files.count > keepRecordings {
+            for f in files[keepRecordings...] { try? fm.removeItem(at: f) }
+        }
+        return url
+    }
+
     /// True when there is no real speech, which is when Whisper makes things up.
     static func isSilent(_ a: [Float]) -> Bool {
         let sr = Int(Recorder.targetRate)

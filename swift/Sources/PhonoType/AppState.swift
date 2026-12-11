@@ -408,13 +408,15 @@ final class AppState: NSObject, NSMenuDelegate {
             onMain { self.flashError("Mic is silent — allow Microphone access for \(Config.appName)", s) }
             return
         }
-        if AudioUtil.isSilent(audio) { onMain { self.backToIdle() }; return }
+        let saved = AudioUtil.saveRecording(audio)
+        if AudioUtil.isSilent(audio) { log("silent, skipped: \(saved?.lastPathComponent ?? "-")"); onMain { self.backToIdle() }; return }
         let ec = mainCfg()
         let audioS = Double(audio.count) / 16000
         _ = s.selectionDone.wait(timeout: .now() + 1.5)
         let t0 = Date()
         let raw = try await engine.transcribe(AudioUtil.normalize(audio), ec)
         let t1 = Date()
+        if let saved { log(String(format: "recording %@ (%.1fs)", saved.lastPathComponent, Double(audio.count) / 16000)) }
         if raw.isEmpty { onMain { self.backToIdle() }; return }
         var style: String? = nil
         var text: String
