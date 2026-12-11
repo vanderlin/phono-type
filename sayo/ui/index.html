@@ -336,6 +336,8 @@ textarea { resize: vertical; min-height: 64px; line-height: 1.45; }
     </div>
     <div class="card section">
       <h2>Privacy &amp; data</h2>
+      <div class="setting"><div class="what"><b>Save recordings</b><span>Keep the audio of each dictation, so a bad transcript can be checked or run again. Stays on this Mac.</span></div>
+        <div class="ctl"><select id="saveRec"><option value="off">Off</option><option value="last100">Last 100</option><option value="all">Forever</option></select><button class="ghost" id="openRec">Show in Finder</button></div></div>
       <div class="setting"><div class="what"><b>Accessibility permission</b><span>Needed to detect shortcuts and insert text.</span></div>
         <div class="ctl"><span id="axStatus" class="muted"></span><button id="openAx">Open Settings</button></div></div>
       <div class="setting"><div class="what"><b>Your data</b><span id="dbPath" class="selectable"></span></div>
@@ -631,6 +633,9 @@ async function loadSettings() {
   [['#mic', 'input_device'], ['#lang', 'language'], ['#unloadAfter', 'unload_after_minutes']]
     .forEach(([sel, key]) => $(sel).onchange = () => api('set_setting', { key, value: JSON.parse($(sel).value) }));
 
+  $('#saveRec').value = s.values.save_recordings || 'last100';
+  $('#saveRec').onchange = () => api('set_setting', { key: 'save_recordings', value: $('#saveRec').value });
+  $('#openRec').onclick = () => api('reveal_recordings');
   $('#axStatus').textContent = s.accessibility ? 'Granted ✓' : 'Not granted';
   $('#axStatus').style.color = s.accessibility ? 'var(--ok)' : 'var(--danger)';
   $('#dbPath').textContent = s.db_path;

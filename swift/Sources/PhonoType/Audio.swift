@@ -140,12 +140,12 @@ final class Recorder {
 
 enum AudioUtil {
     static let recordingsDir = Config.appDir.appendingPathComponent("recordings")
-    static let keepRecordings = 100
 
-    /// Keep the original audio of each dictation as a 16 kHz WAV (newest 100), so a bad
-    /// transcript can be checked or run again. Returns the file, or nil if it couldn't be written.
+    /// Keep the original audio of each dictation as a 16 kHz WAV, so a bad transcript can be
+    /// checked or run again. `keep`: how many to keep, newest first; nil keeps them all.
+    /// Returns the file, or nil if it couldn't be written.
     @discardableResult
-    static func saveRecording(_ a: [Float]) -> URL? {
+    static func saveRecording(_ a: [Float], keep: Int?) -> URL? {
         let fm = FileManager.default
         try? fm.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -163,8 +163,8 @@ enum AudioUtil {
         guard (try? d.write(to: url)) != nil else { return nil }
         if let files = try? fm.contentsOfDirectory(at: recordingsDir, includingPropertiesForKeys: nil)
             .filter({ $0.pathExtension == "wav" }).sorted(by: { $0.lastPathComponent > $1.lastPathComponent }),
-           files.count > keepRecordings {
-            for f in files[keepRecordings...] { try? fm.removeItem(at: f) }
+           let keep, files.count > keep {
+            for f in files[keep...] { try? fm.removeItem(at: f) }
         }
         return url
     }

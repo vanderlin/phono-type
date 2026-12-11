@@ -48,6 +48,7 @@ enum Config {
         "input_device": NSNull(),
         "unload_after_minutes": 5,
         "auto_delete_models": true,
+        "save_recordings": "last100",   // off | last100 | all
         "openai_model": "gpt-5-mini",
         "typing_wpm": 40,
         "styles": [

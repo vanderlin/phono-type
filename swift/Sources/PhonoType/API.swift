@@ -49,7 +49,7 @@ extension AppState {
         case "settings":
             var values: [String: Any] = [:]
             for k in ["ai_cleanup", "sounds", "show_idle_pill", "add_trailing_space", "restore_clipboard", "input_device",
-                      "language", "unload_after_minutes", "auto_delete_models", "openai_model", "auto_paste"] {
+                      "language", "unload_after_minutes", "auto_delete_models", "openai_model", "auto_paste", "save_recordings"] {
                 values[k] = cfg[k] ?? NSNull()
             }
             values["launch_at_login"] = AppState.launchAtLoginEnabled()
@@ -135,6 +135,9 @@ extension AppState {
 
         case "open_accessibility": fix("accessibility")
         case "fix": fix(a["fix"] as? String ?? status["fix"] as? String)
+        case "reveal_recordings":
+            try? FileManager.default.createDirectory(at: AudioUtil.recordingsDir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(AudioUtil.recordingsDir)
         case "reveal_data": NSWorkspace.shared.activateFileViewerSelecting([Config.dbPath])
         case "open_logs":
             NSWorkspace.shared.open([Config.logPath], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"),

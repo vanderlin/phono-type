@@ -408,7 +408,8 @@ final class AppState: NSObject, NSMenuDelegate {
             onMain { self.flashError("Mic is silent — allow Microphone access for \(Config.appName)", s) }
             return
         }
-        let saved = AudioUtil.saveRecording(audio)
+        let saveMode = DispatchQueue.main.sync { cfg["save_recordings"] as? String ?? "last100" }
+        let saved = saveMode == "off" ? nil : AudioUtil.saveRecording(audio, keep: saveMode == "all" ? nil : 100)
         if AudioUtil.isSilent(audio) { log("silent, skipped: \(saved?.lastPathComponent ?? "-")"); onMain { self.backToIdle() }; return }
         let ec = mainCfg()
         let audioS = Double(audio.count) / 16000
