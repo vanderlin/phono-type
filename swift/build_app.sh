@@ -5,8 +5,12 @@
 #   INSTALL=1 swift/build_app.sh       # also replaces ~/Applications/Phono Type.app
 #   BUNDLE_ID=com.vanderlin.sayo ...   # App Store bundle id (signing/sandboxing not done here yet)
 #
-# The dev build has the same bundle id as the Python app: they share data and app.lock
-# (only one runs at a time), and the Accessibility grant follows whichever was signed last.
+#   SIGN_IDENTITY="Apple Development: …"  # signing identity; default: your first Apple Development
+#                                         # certificate, else ad hoc ("-")
+#
+# Signing with a real certificate keeps macOS permissions (Accessibility, Microphone) across
+# rebuilds: they're tied to the certificate and bundle id. An ad hoc build is tied to its exact
+# hash, so every rebuild loses them and they must be granted again.
 set -euo pipefail
 NAME="Phono Type"
 EXE="PhonoType"
@@ -61,7 +65,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSSpeechRecognitionUsageDescription</key><string>$NAME can use Apple's on-device speech recognizer if you pick it in Settings.</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP"
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
+  echo "==> Sign ($IDENTITY)"
+  codesign --force --sign "$IDENTITY" "$APP"
+else
+  echo "==> Sign (ad hoc: permissions reset on every rebuild; see SIGN_IDENTITY above)"
+  codesign --force --sign - "$APP"
+fi
 echo "Built $APP ($(du -sh "$APP" | cut -f1))"
 
 if [ "${INSTALL:-0}" = 1 ]; then

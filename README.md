@@ -80,7 +80,9 @@ xcodebuild -downloadComponent MetalToolchain
 
 To start Phono Type at login, turn on **Launch at login** in Settings.
 
-The app is signed ad hoc on your Mac, so after every rebuild macOS forgets the Accessibility permission. If the shortcut stops working, remove Phono Type from the Accessibility list and add it back, or run:
+The build signs the app with your Apple Development certificate if you have one (any free Apple developer account gives you one through Xcode › Settings › Accounts). Then permissions carry over from one build to the next. Without a certificate the app is signed ad hoc, and macOS forgets the Accessibility permission after every rebuild. To pick a certificate yourself, set `SIGN_IDENTITY`.
+
+If the shortcut stops working, remove Phono Type from the Accessibility list and add it back, or run:
 
 ```bash
 tccutil reset Accessibility local.sayo.dictation
@@ -95,7 +97,7 @@ git pull
 INSTALL=1 swift/build_app.sh
 ```
 
-Then quit Phono Type from the menu bar, reopen it, and grant Accessibility again.
+Then quit Phono Type from the menu bar and reopen it. With an ad hoc build, grant Accessibility again too.
 
 **Uninstall**
 
